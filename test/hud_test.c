@@ -57,6 +57,13 @@ int main(void) {
     CHECK(from("hud_vpos=Bottom\n").hud_vpos == G3H_VPOS_BOTTOM);
     CHECK(from("hud_vpos=Sideways\n").hud_vpos == G3H_VPOS_TOP);        /* not an option: the default */
     CHECK(from("hud_size=Huge\n").hud_size == G3H_SIZE_MEDIUM);         /* not an option: the default */
+    /* Field Toolkit settings defaults & parsing */
+    CHECK(d.pack_counter == 1 && d.pack_limit == 6 && d.pack_gap_s == 7 && d.show_distance == 1 && d.dist_env == 0 && d.rssi_1m == -35);
+    analog_settings_t ft = from("pack_counter=0\npack_limit=10\npack_gap_s=9\nshow_distance=1\ndist_env=Obstacles\nrssi_1m=-42\n");
+    CHECK(ft.pack_counter == 0 && ft.pack_limit == 10 && ft.pack_gap_s == 9 && ft.dist_env == 1 && ft.rssi_1m == -42);
+    /* Clamping out-of-range values */
+    analog_settings_t ftc = from("pack_limit=99\npack_gap_s=2\nrssi_1m=-5\n");
+    CHECK(ftc.pack_limit == 20 && ftc.pack_gap_s == 5 && ftc.rssi_1m == -10);
 
     /* the goggles' battery: the last whole report; a look without one keeps the value for a while */
     {

@@ -676,6 +676,7 @@ static void *cleaner(void *arg) {
 
 /* Once a second, for the menu and for the service, which takes an old file for a hang */
 static const char *g_status, *g_name = "";
+static int g_freq_mhz;
 /* While the screen is not free yet: for the service, we are alive, and it is still "starting" */
 static int still_wanted(void) {
     if (g_status) utimensat(AT_FDCWD, g_status, NULL, 0);
@@ -701,6 +702,7 @@ static void hud_sample(hud_in_t *in) {
     in->signal_db = w ? signal_db((int)(w & 0xffffu), (int)(w >> 16 & 255u) - 128) : 0;
     in->four = in->ants == 0x0fu;                   /* IQ8X4 carries all four */
     in->channel = g_name;
+    in->freq_mhz = g_freq_mhz;
     in->bars_beside = g_width < TG_SCREEN_W;         /* black bars beside a 4:3 picture */
 }
 
@@ -847,6 +849,7 @@ int main(int argc, char **argv) {
     if (fast) g_gain = GAIN_FAST_START;
     if (!file) radio_gain(g_gain);
     if (!file && radio_tune(mhz) < 0) { fprintf(stderr, "radio: cannot tune to %d MHz\n", mhz); goto out; }
+    g_freq_mhz = mhz;
     g_width = set.shape == PIC_SHAPE_169 ? PIC_WIDE : set.shape == PIC_SHAPE_2X ? PIC_2X_W : PIC_W;
     g_height = set.shape == PIC_SHAPE_2X ? PIC_2X_H : PIC_H;
     picture_init(g_width, g_height);

@@ -21,8 +21,10 @@ typedef struct {
     int sync;               /* % of the last second's lines on time */
     int signal_db;          /* as analog.status's signal_db: the strongest antenna's */
     const char *channel;    /* "B3" */
+    int freq_mhz;           /* tuned channel frequency in MHz */
     int batt_pct;           /* 0..100 goggles battery from dji_sys log, or -1 if unavailable */
     int batt_charging;      /* 1 while charging */
+    int pack_count;         /* current flown pack counter (0..99) */
 } hud_in_t;
 
 /* The goggles' battery, from the last whole report in dji_sys' log (as tgd.c). 1 = found, `at` is its

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "settings.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int on(const char *v, int dflt) {
@@ -22,6 +23,14 @@ static int choice(const char *v, const char *const *labels, int dflt) {
 static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL };
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
+static const char *const DIST_ENV[] = { "Open", "Obstacles", NULL };
+
+static int clamp_int(const char *v, int lo, int hi, int dflt) {
+    char *end = NULL;
+    long x = strtol(v, &end, 10);
+    if (!v || !*v || (end && *end)) return dflt;
+    return x < lo ? lo : x > hi ? hi : (int)x;
+}
 
 void settings_read(const char *path, analog_settings_t *s) {
     s->wide = 1;
@@ -37,6 +46,12 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->hud_side = 3;                    /* Center */
     s->hud_vpos = 2;                    /* Top */
     s->hud_size = 1;                    /* Medium */
+    s->pack_counter = 1;
+    s->pack_limit = 6;
+    s->pack_gap_s = 7;
+    s->show_distance = 1;
+    s->dist_env = 0;                    /* Open (n=2.0) */
+    s->rssi_1m = -35;
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[128];
@@ -59,6 +74,12 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "hud_side")) s->hud_side = choice(v, HUD_SIDE, 3);
         if (!strcmp(line, "hud_vpos")) s->hud_vpos = choice(v, HUD_VPOS, 2);
         if (!strcmp(line, "hud_size")) s->hud_size = choice(v, HUD_SIZE, 1);
+        if (!strcmp(line, "pack_counter")) s->pack_counter = on(v, 1);
+        if (!strcmp(line, "pack_limit")) s->pack_limit = clamp_int(v, 1, 20, 6);
+        if (!strcmp(line, "pack_gap_s")) s->pack_gap_s = clamp_int(v, 5, 15, 7);
+        if (!strcmp(line, "show_distance")) s->show_distance = on(v, 1);
+        if (!strcmp(line, "dist_env")) s->dist_env = choice(v, DIST_ENV, 0);
+        if (!strcmp(line, "rssi_1m")) s->rssi_1m = clamp_int(v, -75, -10, -35);
     }
     fclose(f);
 }

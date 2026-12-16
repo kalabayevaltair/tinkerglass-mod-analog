@@ -21,6 +21,13 @@ typedef struct {
     int cp_offload;     /* four antennas: run MRC on Sparrow2 CP core (IQP_F_CP_OFFLOAD) */
     /* the reception HUD (hud.c), g3_analog_hud.h's G3H_* values */
     int hud_side, hud_vpos, hud_size;
+    /* Field Toolkit: pack counter & distance estimate */
+    int pack_counter;   /* 1: show PACK X/Y in HUD and auto-count battery swaps */
+    int pack_limit;     /* 1..20 (default 6) */
+    int pack_gap_s;     /* 5..15 s of video loss before auto-increment (default 7) */
+    int show_distance;  /* 1: show ~XX m distance estimate in HUD */
+    int dist_env;       /* 0: Open (n=2.0), 1: Obstacles (n=2.8) */
+    int rssi_1m;        /* calibrated reference signal_db at 1 m (-75..-10, default -35) */
 } analog_settings_t;
 
 /* Defaults for what the file does not say, or when there is no file */

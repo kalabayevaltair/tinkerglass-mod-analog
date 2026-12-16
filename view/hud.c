@@ -13,8 +13,13 @@
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "tg_contract.h"
+#include "../field_math.h"
+#include "../field_pack.h"
+#include "../field_telem.h"
 
 /* An antenna's bars. The picture falls apart from -82 to -88 dB (safety.md) */
 static int level_bars(int db) { return db >= -55 ? 4 : db >= -65 ? 3 : db >= -75 ? 2 : db >= -85 ? 1 : 0; }
@@ -72,6 +77,10 @@ void hud_params(const hud_in_t *in, const analog_settings_t *set, hud_shown_t *s
     out->is_4_3 = in->bars_beside;
     out->batt_pct = in->batt_pct;
     out->batt_charging = in->batt_charging ? 1 : 0;
+    out->pack_show = set->pack_counter ? 1 : 0;
+    out->pack_count = in->pack_count;
+    out->pack_limit = set->pack_limit > 0 ? set->pack_limit : 6;
+    out->dist_show = set->show_distance ? 1 : 0;
     float max = 0;
     int best = 0;
     for (int a = 0; a < 4; a++) {
@@ -91,6 +100,10 @@ void hud_params(const hud_in_t *in, const analog_settings_t *set, hud_shown_t *s
     }
     settle(&shown->db, in->signal_db, 1);
     out->sig_db = shown->db;
+    if (out->dist_show) {
+        double dist_m = field_distance_m((double)shown->db, (double)set->rssi_1m, set->dist_env);
+        field_format_dist(dist_m, 1, out->dist_text, sizeof out->dist_text);
+    }
     for (int a = 0; a < 4; a++) {
         if (!(in->ants >> a & 1u)) continue;
         /* with two only the stronger one's level is known: both get it */
@@ -161,13 +174,47 @@ static struct {
     const char *config;
 } R = { .quit = -1, .lock = -1 };
 
-/* 200 ms; 1 at once when the HUD is to stop */
-static int wait_quit(void) { return poll(&(struct pollfd){ R.quit, POLLIN, 0 }, 1, 200) > 0; }
-static g3h_cache_t g_cache;                         /* 0.9 MB */
+/* 50 ms (~20 Hz telemetry; HUD redraws every 4th tick = 200 ms); 1 at once when stopping */
+static int wait_quit(int ms) { return poll(&(struct pollfd){ R.quit, POLLIN, 0 }, 1, ms) > 0; }
+static g3h_cache_t g_cache;                         /* ~1.2 MB */
+
+static int64_t hud_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 static void run_path(char *out, size_t n, const char *name) {
     const char *root = getenv("TG_RUN_ROOT");
     snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, name);
+}
+
+static void telem_publish(analog_telem_writer_t *tw, const hud_in_t *in, int64_t now_ms) {
+    if (!tw || !tw->map) return;
+    analog_telem_t t = { 0 };
+    t.ants_mask = in->ants;
+    t.ts_ms = now_ms;
+    t.pid = (int32_t)getpid();
+    t.freq_mhz = in->freq_mhz;
+    t.signal_db = in->signal_db;
+    t.four = in->four;
+    t.video = in->video;
+    t.sync = in->sync;
+    snprintf(t.channel, sizeof t.channel, "%.7s", in->channel ? in->channel : "");
+    float max_p = 0.0f;
+    for (int a = 0; a < 4; a++) {
+        t.ant_power[a] = in->power[a];
+        if (in->four && in->power[a] > max_p) max_p = in->power[a];
+    }
+    for (int a = 0; a < 4; a++) {
+        if (in->four && max_p > 0.0f) {
+            float ratio = in->power[a] > max_p * 1e-6f ? in->power[a] / max_p : 1e-6f;
+            t.ant_db[a] = in->signal_db + (int32_t)lrintf(10.0f * log10f(ratio));
+        } else {
+            t.ant_db[a] = (in->ants >> a & 1u) ? in->signal_db : -120;
+        }
+    }
+    analog_telem_write(tw, &t);
 }
 
 static void *run(void *arg) {
@@ -177,31 +224,73 @@ static void *run(void *arg) {
     setpriority(PRIO_PROCESS, 0, 10);
     hud_out_t out = { .map = NULL };
     run_path(out.path, sizeof out.path, TG_FILE_OVERLAY);
+    /* Open live telemetry writer only when run/analog already exists (tgd creates it on device) */
+    analog_telem_writer_t telem = { 0 };
+    char tdir[256], tpath[256];
+    run_path(tdir, sizeof tdir, "analog");
+    struct stat st_tdir;
+    if (stat(tdir, &st_tdir) == 0 && S_ISDIR(st_tdir.st_mode)) {
+        run_path(tpath, sizeof tpath, ANALOG_TELEM_REL);
+        analog_telem_writer_open(&telem, tpath);
+    }
+    /* Pack counter state file in data/analog/packs.state */
+    char pack_path[256];
+    snprintf(pack_path, sizeof pack_path, "%s/%s", TG_PATH_ANALOG_DIR, FIELD_PACK_FILE);
+    int init_packs = 0;
+    (void)field_pack_read(pack_path, &init_packs);
+    field_pack_t pack;
+    field_pack_init(&pack, init_packs);
+    struct stat pack_st = { 0 };
+    (void)stat(pack_path, &pack_st);
+
     /* The lock is what core.display shows the card for; it goes with this process, also when it crashes. Taken here,
      * not on the viewer's way, and tried again: core.display's look holds it shared for a moment every 20 ms, and a
      * viewer that is restarting may still hold it. */
     for (int warned = 0; flock(R.lock, LOCK_EX | LOCK_NB) < 0; warned = 1) {
         if (!warned) fprintf(stderr, "hud: the overlay is taken, trying again\n");
-        if (wait_quit()) return NULL;
+        if (wait_quit(200)) { analog_telem_writer_close(&telem); return NULL; }
     }
     unlink(out.path);                               /* a previous writer's, e.g. after a crash; core.display drops it */
     analog_settings_t set;
     hud_shown_t shown = { 0 };
     hud_battery_t batt = HUD_BATTERY_NONE;
     for (unsigned tick = 0;; tick++) {
-        if (tick % 5 == 0) settings_read(R.config, &set);   /* live, as Settings changes them */
-        if (tick % 10 == 0) hud_battery_look(&batt, TG_PATH_BLACKBOX_LOG);
+        const int64_t now_ms = hud_mono_ms();
         hud_in_t in;
-        g3h_params_t p;
+        memset(&in, 0, sizeof in);
         R.sample(&in);
-        in.batt_pct = batt.pct;
-        in.batt_charging = batt.charging;
-        hud_params(&in, &set, &shown, &p);
-        g3h_update_cache(&g_cache, &p);
-        const int published = hud_publish(&out, &g_cache) >= 0;       /* else the card may still say --% */
-        __atomic_store_n(&g_battery, published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
-        if (wait_quit()) break;
+        telem_publish(&telem, &in, now_ms);
+        if (tick % 4 == 0) {
+            const unsigned hud_tick = tick / 4;
+            if (hud_tick % 5 == 0) {
+                settings_read(R.config, &set);   /* live, as Settings changes them */
+                /* Pick up external reset (e.g. "Reset pack counter" action) */
+                struct stat cur_st;
+                if (stat(pack_path, &cur_st) == 0 &&
+                    (cur_st.st_ino != pack_st.st_ino || cur_st.st_mtim.tv_sec != pack_st.st_mtim.tv_sec ||
+                     cur_st.st_mtim.tv_nsec != pack_st.st_mtim.tv_nsec)) {
+                    int ext = 0;
+                    if (field_pack_read(pack_path, &ext) == 0 && ext != pack.count)
+                        field_pack_init(&pack, ext);
+                    pack_st = cur_st;
+                }
+            }
+            if (hud_tick % 10 == 0) hud_battery_look(&batt, TG_PATH_BLACKBOX_LOG);
+            if (set.pack_counter && field_pack_tick(&pack, in.video, now_ms, (int64_t)set.pack_gap_s * 1000)) {
+                if (field_pack_write(pack_path, pack.count) == 0) (void)stat(pack_path, &pack_st);
+            }
+            in.batt_pct = batt.pct;
+            in.batt_charging = batt.charging;
+            in.pack_count = pack.count;
+            g3h_params_t p;
+            hud_params(&in, &set, &shown, &p);
+            g3h_update_cache(&g_cache, &p);
+            const int published = hud_publish(&out, &g_cache) >= 0;       /* else the card may still say --% */
+            __atomic_store_n(&g_battery, published && g_cache.main_valid && batt.pct >= 0, __ATOMIC_RELAXED);
+        }
+        if (wait_quit(50)) break;
     }
+    analog_telem_writer_close(&telem);
     g_cache.main_valid = 0;
     hud_publish(&out, &g_cache);                    /* the card goes with the picture */
     return NULL;

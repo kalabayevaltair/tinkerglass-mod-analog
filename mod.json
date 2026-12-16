@@ -244,6 +244,63 @@
       "default": true,
       "live": true,
       "help": "All four antennas: offloads 4-antenna combining onto the radio's idle 624 MHz CP core, which leaves the goggles' own cores more idle. The picture has the same quality and comes a little later (estimated under 1 ms). Falls back automatically if unavailable. The picture starts again within a second."
+    },
+    "pack_counter": {
+      "type": "bool",
+      "label": "Pack counter",
+      "default": true,
+      "live": true,
+      "help": "Show flown battery pack counter (PACK X/Y) in the HUD and auto-increment after a video dropout (battery swap)."
+    },
+    "pack_limit": {
+      "type": "int",
+      "label": "Pack limit",
+      "default": 6,
+      "min": 1,
+      "max": 20,
+      "step": 1,
+      "live": true,
+      "help": "Target number of battery packs for the session (highlighted amber once reached)."
+    },
+    "pack_gap_s": {
+      "type": "int",
+      "label": "Pack swap gap",
+      "default": 7,
+      "min": 5,
+      "max": 15,
+      "step": 1,
+      "unit": "s",
+      "live": true,
+      "help": "Seconds without analog video signal before the next video lock counts as a new battery pack."
+    },
+    "show_distance": {
+      "type": "bool",
+      "label": "Distance estimate",
+      "default": true,
+      "live": true,
+      "help": "Show approximate distance (~XX m) from signal level in the HUD and Drone Finder."
+    },
+    "dist_env": {
+      "type": "enum",
+      "label": "Environment (n)",
+      "default": "Open",
+      "options": [
+        "Open",
+        "Obstacles"
+      ],
+      "live": true,
+      "help": "Path-loss exponent for distance estimation: Open (n = 2.0) or Obstacles (n = 2.8)."
+    },
+    "rssi_1m": {
+      "type": "int",
+      "label": "RSSI at 1 m",
+      "default": -35,
+      "min": -75,
+      "max": -10,
+      "step": 1,
+      "unit": "dB",
+      "live": true,
+      "help": "Calibrated reference signal level at 1 meter (can also be captured with Set 1m in Drone Finder)."
     }
   },
   "menu": [
