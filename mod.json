@@ -3,9 +3,9 @@
   "sdk": "^1.0.0",
   "id": "analog",
   "name": "Analog FPV",
-  "version": "0.4.1",
-  "summary": "Analog 5.8 GHz video, received by the goggles' own radio.",
-  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it. All four antennas are combined on the goggles (maximum-ratio combining), so the picture holds up better on a weak link; the 20 MHz bandwidth gives more colour and less grain. A band search lists the active channels. ANALOG is one more aircraft in the stock Select Aircraft menu; recording, the Album and switching back to O4 work as usual. Push the joystick up for a quick bar with band, channel and signal. Beta: Goggles 3 with firmware 01.00.1600 only.",
+  "version": "0.4.2",
+  "summary": "Analog 5.8 GHz FPV + Field Toolkit (Spectrum, Pack Counter, Drone Finder, Distance).",
+  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it with 4-antenna MRC. Field Toolkit fork adds a real-time 48-channel 5.8 GHz spectrum analyzer (R/F/E/B/A/L), automatic battery Pack Counter in the HUD, fullscreen Drone Finder with smoothed RSSI, 5 s MAX peak, left/right antenna direction arrows (A2 vs A3), acoustic parktronic buzzer, and calibrated log-distance estimate (~XX m). Beta: Goggles 3 with firmware 01.00.1600 only.",
   "authors": [
     {
       "name": "MacieGx",
@@ -20,15 +20,24 @@
       "github": "https://github.com/LAP87"
     },
     {
+      "name": "kalabayevaltair",
+      "github": "https://github.com/kalabayevaltair"
+    },
+    {
       "name": "contributors",
-      "website": "https://github.com/tinkerglass-org/tinkerglass-mod-analog/blob/main/README.md#credits"
+      "website": "https://github.com/kalabayevaltair/tinkerglass-mod-analog/blob/main/README.md#credits"
     }
   ],
   "license": "AGPL-3.0-or-later",
   "links": {
-    "source": "https://github.com/tinkerglass-org/tinkerglass-mod-analog",
-    "issues": "https://github.com/tinkerglass-org/tinkerglass-mod-analog/issues"
+    "source": "https://github.com/kalabayevaltair/tinkerglass-mod-analog",
+    "issues": "https://github.com/kalabayevaltair/tinkerglass-mod-analog/issues"
   },
+  "images": [
+    "screenshots/spectrum.png",
+    "screenshots/finder.png",
+    "screenshots/settings.png"
+  ],
   "platforms": {
     "zv902": "1.0.1600"
   },
@@ -46,7 +55,9 @@
     "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
     "adds an Analog FPV page to the tinkerglass console's Mods, the channel list first, and a row on its Home",
     "takes the joystick pushed up over the analog picture for a quick bar of band, channel, frequency and signal",
-    "shows a reception HUD of antennas, signal bars and channel over the analog picture, through core.display's overlay card"
+    "shows a reception HUD of antennas, signal bars, channel, flown pack counter and approximate distance over the analog picture, through core.display's overlay card",
+    "sweeps the 5.8 GHz band continuously for a real-time 48-channel spectrum histogram with cleanest-channel highlight and joystick tuning",
+    "provides a fullscreen Drone Finder overlay with smoothed RSSI, 5 s peak MAX, A2/A3 left-right direction arrows, 1 m distance calibration and piezo parktronic beeps through DJI's BuzzerManager"
   ],
   "assets": [
     "assets/icon.rgba",
