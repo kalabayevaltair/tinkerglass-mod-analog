@@ -34,7 +34,7 @@
 #define RSSI_MAX_DB   (-20.0f)
 
 /* Palette (0xAARRGGBB) */
-#define C_BG       0xe8080c12u
+#define C_BG       0xf6080c12u
 #define C_CARD     0xff121923u
 #define C_BORDER   0x38ffffffu
 #define C_TEXT     0xffffffffu
@@ -200,14 +200,14 @@ static void draw(tg_ui *ui, const view_t *v, int64_t now_ms)
     /* Header bar */
     tg_ui_rect(ui, 40, 24, TG_UI_W - 80, 102, 18, C_CARD);
     tg_ui_outline(ui, 40, 24, TG_UI_W - 80, 102, 18, 1, C_BORDER);
-    tg_ui_text(ui, TG_FONT_TITLE, 72, 42, "DRONE FINDER", C_TEXT);
+    const int tw_title = tg_ui_text(ui, TG_FONT_TITLE, 72, 42, "DRONE FINDER", C_TEXT);
 
     char ch_info[64];
     if (v->have_telem && v->t.channel[0])
         snprintf(ch_info, sizeof ch_info, "%s · %d MHz · %s", v->t.channel, v->t.freq_mhz, v->t.four ? "4-ANT" : "1/2-ANT");
     else
         snprintf(ch_info, sizeof ch_info, "WAITING FOR ANALOG SIGNAL...");
-    tg_ui_text(ui, TG_FONT_BODY, 450, 56, ch_info, v->have_telem ? C_CYAN : C_AMBER);
+    tg_ui_text(ui, TG_FONT_BODY, 72 + tw_title + 40, 56, ch_info, v->have_telem ? C_CYAN : C_AMBER);
 
     /* Pack + Beeper status badges on header right */
     char badge[64];

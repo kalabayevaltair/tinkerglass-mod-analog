@@ -753,7 +753,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     } else {
         static const float SCALE[G3H_SIZE_COUNT] = { 0.82f, 1.00f, 1.18f, 1.32f };
         const float k = SCALE[size], col = 112.0f * k, x = 14.0f * k + col * (float)((n + 1) / 2);
-        const float extra_w = (p->dist_show || p->pack_show) ? 116.0f * k : 0.0f;
+        const float extra_w = (p->dist_show || p->pack_show) ? 140.0f * k : 0.0f;
         W = (int)(x + 312.0f * k + extra_w + 0.5f);
         H = (int)(72.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
@@ -767,7 +767,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         g3h_draw_design4_goggles(fg, W, H, x + 122.0f * k, 6.0f * k, 66.0f * k, p->used, used > 1, acc, hi);
         g3h_draw_battery(fg, W, H, x + 252.0f * k, 26.0f * k, k, p->batt_pct, p->batt_charging);
         if (p->dist_show || p->pack_show) {
-            const float fx = x + 312.0f * k;
+            const float fx = x + 334.0f * k;
             if (p->pack_show)
                 g3h_draw_text(fg, W, H, fx, 16.0f * k, pack_s, 12.5f * k, 1.12f * k, pack_col, 0.95f);
             if (p->dist_show)
