@@ -42,6 +42,7 @@
 #include <unistd.h>
 
 #include "tg.h"
+#include "beep.h"
 #include "clip_poll.h"
 #include "entry.h"
 #include "playback.h"
@@ -397,6 +398,7 @@ int tg_mod_init(const tg_host *host)
     if (r != 0) TG_LOG(H, TG_ERROR, "off: no worker thread");
     if (analog_entry_start(host) != 0)   /* consumes the press files */
         TG_LOG(H, TG_ERROR, "off: no entry thread");
+    analog_beep_start(host);
     return 0;   /* everything above only declined; the start stays healthy */
 }
 #endif

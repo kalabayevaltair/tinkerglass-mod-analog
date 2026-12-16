@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+/* Unit tests for field_math.h, field_pack.h, and field_telem.h. */
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "../field_math.h"
+#include "../field_pack.h"
+#include "../field_telem.h"
+
+static int fails;
+#define CHECK(c) do { if (!(c)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+int main(void)
+{
+    /* 1. Distance formula: d = 10^((RSSI_1m - RSSI_now) / (10 * n)) */
+    CHECK(fabs(field_distance_m(-35.0, -35.0, FIELD_ENV_OPEN) - 1.0) < 0.001);
+    /* -20 dB drop at n=2.0 => 10^(20/20) = 10 m */
+    CHECK(fabs(field_distance_m(-55.0, -35.0, FIELD_ENV_OPEN) - 10.0) < 0.01);
+    /* -40 dB drop at n=2.0 => 100 m */
+    CHECK(fabs(field_distance_m(-75.0, -35.0, FIELD_ENV_OPEN) - 100.0) < 0.05);
+    /* -28 dB drop at n=2.8 (Obstacles) => 10^(28/28) = 10 m */
+    CHECK(fabs(field_distance_m(-63.0, -35.0, FIELD_ENV_OBSTACLES) - 10.0) < 0.01);
+    /* Stronger than 1 m reference => < 1 m */
+    CHECK(field_distance_m(-25.0, -35.0, FIELD_ENV_OPEN) < 0.4);
+
+    char dstr[32];
+    field_format_dist(0.5, 1, dstr, sizeof dstr); CHECK(!strcmp(dstr, "~<1 m"));
+    field_format_dist(14.6, 1, dstr, sizeof dstr); CHECK(!strcmp(dstr, "~15 m"));
+    field_format_dist(1200.0, 1, dstr, sizeof dstr); CHECK(!strcmp(dstr, "~999+ m"));
+    field_format_dist(10.0, 0, dstr, sizeof dstr); CHECK(!strcmp(dstr, "-- m"));
+
+    /* 2. RSSI EMA smoother (~400 ms tau) & 5 s sliding peak MAX */
+    field_ema_t ema = { 0 };
+    CHECK(fabsf(field_ema_update(&ema, -70.0f, 1000, 400.0f) - (-70.0f)) < 0.01f);
+    float s1 = field_ema_update(&ema, -50.0f, 1400, 400.0f);
+    /* After 1 tau: -70 + (1 - 1/e) * 20 ~= -57.36 */
+    CHECK(s1 > -58.0f && s1 < -56.5f);
+
+    field_peak_t pk = { 0 };
+    CHECK(fabsf(field_peak_push(&pk, 1000, -60.0f, 5000) - (-60.0f)) < 0.01f);
+    CHECK(fabsf(field_peak_push(&pk, 2000, -40.0f, 5000) - (-40.0f)) < 0.01f);
+    CHECK(fabsf(field_peak_push(&pk, 6500, -55.0f, 5000) - (-40.0f)) < 0.01f); /* -40 is 4.5s old */
+    CHECK(fabsf(field_peak_push(&pk, 7500, -55.0f, 5000) - (-55.0f)) < 0.01f); /* -40 expired (>5s) */
+
+    /* 3. Left/Right antenna direction (A2 left vs A3 right, hysteresis) */
+    field_dir_t dir = { 0 };
+    CHECK(field_dir_update(&dir, -50.0f, -55.0f, 1, 1000) == FIELD_DIR_LEFT);
+    /* Small drop to +1.0 dB stays LEFT due to hysteresis */
+    CHECK(field_dir_update(&dir, -50.0f, -51.0f, 1, 1500) == FIELD_DIR_LEFT);
+    /* Reversal to right antenna stronger */
+    for (int t = 2000; t <= 4000; t += 200)
+        field_dir_update(&dir, -60.0f, -54.0f, 1, t);
+    CHECK(dir.dir == FIELD_DIR_RIGHT);
+    /* Non-4-antenna mode resets cleanly to CENTER */
+    CHECK(field_dir_update(&dir, -50.0f, -60.0f, 0, 4200) == FIELD_DIR_CENTER);
+
+    /* 4. Parktronic intervals & pitch monotonicity */
+    int i_weak = field_parktronic_interval_ms(-88.0f);
+    int i_mid  = field_parktronic_interval_ms(-55.0f);
+    int i_hot  = field_parktronic_interval_ms(-25.0f);
+    CHECK(i_weak >= 950 && i_weak <= 1050);
+    CHECK(i_hot >= 80 && i_hot <= 95);
+    CHECK(i_weak > i_mid && i_mid > i_hot);
+    CHECK(field_parktronic_hz(-25.0f) > field_parktronic_hz(-88.0f));
+
+    /* 5. Pack Counter state machine + atomic persistence */
+    field_pack_t pack;
+    field_pack_init(&pack, 0);
+    CHECK(pack.count == 0);
+    /* Brief 500ms glitch does not count as pack 1 */
+    CHECK(field_pack_tick(&pack, 1, 1000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 1500, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 0, 1600, 7000) == 0);
+    CHECK(pack.count == 0);
+    /* Sustained 1.5s video lock => Pack 1 */
+    CHECK(field_pack_tick(&pack, 1, 2000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 3500, 7000) == 1);
+    CHECK(pack.count == 1);
+    /* Short 3s dropout (< 7s gap) => NOT a battery swap */
+    CHECK(field_pack_tick(&pack, 0, 4000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 0, 7000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 7100, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 9000, 7000) == 0);
+    CHECK(pack.count == 1);
+    /* 8s dropout (>= 7s gap) followed by sustained return => Pack 2 */
+    CHECK(field_pack_tick(&pack, 0, 10000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 0, 17500, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 18000, 7000) == 0);
+    CHECK(field_pack_tick(&pack, 1, 19600, 7000) == 1);
+    CHECK(pack.count == 2);
+
+    char pfile[] = "/tmp/tg-pack-XXXXXX";
+    int pfd = mkstemp(pfile);
+    CHECK(pfd >= 0);
+    close(pfd);
+    CHECK(field_pack_write(pfile, 4) == 0);
+    int rcnt = -1;
+    CHECK(field_pack_read(pfile, &rcnt) == 0 && rcnt == 4);
+    unlink(pfile);
+
+    /* 6. Seqlocked live telemetry round-trip */
+    char tfile[] = "/tmp/tg-telem-XXXXXX";
+    int tfd = mkstemp(tfile);
+    CHECK(tfd >= 0);
+    close(tfd);
+    analog_telem_writer_t tw;
+    analog_telem_reader_t tr;
+    CHECK(analog_telem_writer_open(&tw, tfile) == 0);
+    analog_telem_reader_init(&tr, tfile);
+    analog_telem_t in = {
+        .ants_mask = 0x0f,
+        .ts_ms = 50000,
+        .pid = 1234,
+        .freq_mhz = 5806,
+        .signal_db = -48,
+        .ant_db = { -52, -55, -48, -54 },
+        .ant_power = { 40.0f, 20.0f, 100.0f, 25.0f },
+        .four = 1,
+        .video = 1,
+        .sync = 97,
+        .channel = "R5",
+    };
+    analog_telem_write(&tw, &in);
+    analog_telem_t out = { 0 };
+    CHECK(analog_telem_read(&tr, &out, 50100, 2000) == 1);
+    CHECK(out.signal_db == -48 && out.ant_db[2] == -48 && out.ant_db[3] == -54 && !strcmp(out.channel, "R5"));
+    /* Stale telemetry is rejected */
+    CHECK(analog_telem_read(&tr, &out, 55000, 2000) == 0);
+    analog_telem_writer_close(&tw);
+    /* Closed writer marks inactive */
+    CHECK(analog_telem_read(&tr, &out, 50100, 2000) == 0);
+    analog_telem_reader_close(&tr);
+    unlink(tfile);
+
+    if (fails) printf("%d failure(s)\n", fails);
+    return fails != 0;
+}
