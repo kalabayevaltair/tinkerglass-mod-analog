@@ -17,6 +17,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "tg_contract.h"
+#include "../beep.h"
 #include "../field_math.h"
 #include "../field_pack.h"
 #include "../field_telem.h"
@@ -81,6 +82,11 @@ void hud_params(const hud_in_t *in, const analog_settings_t *set, hud_shown_t *s
     out->pack_count = in->pack_count;
     out->pack_limit = set->pack_limit > 0 ? set->pack_limit : 6;
     out->dist_show = set->show_distance ? 1 : 0;
+    out->hist_show = set->hud_rssi_hist ? 1 : 0;
+    if (out->hist_show) {
+        if (in->rssi_hist) memcpy(out->hist_db, in->rssi_hist, sizeof out->hist_db);
+        else memset(out->hist_db, FIELD_HIST_NONE, sizeof out->hist_db);
+    }
     float max = 0;
     int best = 0;
     for (int a = 0; a < 4; a++) {
@@ -101,7 +107,8 @@ void hud_params(const hud_in_t *in, const analog_settings_t *set, hud_shown_t *s
     settle(&shown->db, in->signal_db, 1);
     out->sig_db = shown->db;
     if (out->dist_show) {
-        double dist_m = field_distance_m((double)shown->db, (double)set->rssi_1m, set->dist_env);
+        int ref1m = field_effective_rssi_1m(set->vtx_preset, set->rssi_1m, set->rssi_1m_25mw, set->rssi_1m_100mw);
+        double dist_m = field_distance_m((double)shown->db, (double)ref1m, set->dist_env);
         field_format_dist(dist_m, 1, out->dist_text, sizeof out->dist_text);
     }
     for (int a = 0; a < 4; a++) {
@@ -189,6 +196,17 @@ static void run_path(char *out, size_t n, const char *name) {
     snprintf(out, n, "%s/%s", root && *root ? root : TG_PATH_RUN, name);
 }
 
+/* Non-blocking check: returns 1 if an interactive popup (e.g. Drone Finder / menu) holds popup.lock. */
+static int popup_is_open(void) {
+    char p[256];
+    run_path(p, sizeof p, TG_FILE_POPUP_LOCK);
+    int fd = open(p, O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return 0;
+    int busy = flock(fd, LOCK_SH | LOCK_NB) < 0 && errno == EWOULDBLOCK;
+    close(fd);
+    return busy;
+}
+
 static void telem_publish(analog_telem_writer_t *tw, const hud_in_t *in, int64_t now_ms) {
     if (!tw || !tw->map) return;
     analog_telem_t t = { 0 };
@@ -252,14 +270,26 @@ static void *run(void *arg) {
     }
     unlink(out.path);                               /* a previous writer's, e.g. after a crash; core.display drops it */
     analog_settings_t set;
+    settings_read(R.config, &set);
     hud_shown_t shown = { 0 };
     hud_battery_t batt = HUD_BATTERY_NONE;
+    field_rssi_alert_t rssi_alert = { 0 };
+    field_rssi_hist_t rssi_hist;
+    field_rssi_hist_init(&rssi_hist);
+    int8_t hist_buf[FIELD_HIST_LEN];
+    int beep_fd = -1;
     for (unsigned tick = 0;; tick++) {
         const int64_t now_ms = hud_mono_ms();
         hud_in_t in;
         memset(&in, 0, sizeof in);
         R.sample(&in);
         telem_publish(&telem, &in, now_ms);
+        if (set.rssi_alert_db < 0 &&
+            field_rssi_alert_tick(&rssi_alert, (float)in.signal_db, in.video,
+                                  set.rssi_alert_db, now_ms, FIELD_ALERT_COOLDOWN_MS) &&
+            !popup_is_open()) {
+            (void)analog_beep_send(&beep_fd, 2500, 12, 65);
+        }
         if (tick % 4 == 0) {
             const unsigned hud_tick = tick / 4;
             if (hud_tick % 5 == 0) {
@@ -279,6 +309,11 @@ static void *run(void *arg) {
             if (set.pack_counter && field_pack_tick(&pack, in.video, now_ms, (int64_t)set.pack_gap_s * 1000)) {
                 if (field_pack_write(pack_path, pack.count) == 0) (void)stat(pack_path, &pack_st);
             }
+            (void)field_rssi_hist_push(&rssi_hist, in.signal_db, in.video, now_ms);
+            if (set.hud_rssi_hist) {
+                field_rssi_hist_copy(&rssi_hist, hist_buf);
+                in.rssi_hist = hist_buf;
+            }
             in.batt_pct = batt.pct;
             in.batt_charging = batt.charging;
             in.pack_count = pack.count;
@@ -290,6 +325,7 @@ static void *run(void *arg) {
         }
         if (wait_quit(50)) break;
     }
+    if (beep_fd >= 0) close(beep_fd);
     analog_telem_writer_close(&telem);
     g_cache.main_valid = 0;
     hud_publish(&out, &g_cache);                    /* the card goes with the picture */

@@ -149,6 +149,29 @@ test("finder calibrates Set 1m (OK) and toggles environment (UP) preserving othe
   assert.match(cfg, /dist_env=Obstacles/);
 });
 
+test("finder Set 1m saves into active VTX power preset slot (25 mW) without overwriting standard rssi_1m", () => {
+  const root = makeRoot();
+  writeFileSync(join(root, CONFIG, "analog.conf"), "vtx_preset=25 mW\nrssi_1m=-35\nrssi_1m_25mw=-40\n");
+  const telemPath = join(root, RUN, "analog/telemetry");
+  assert.equal(spawnSync(SEED_BIN, [telemPath]).status, 0);
+
+  const r = spawnSync(BIN, {
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      TG_ROOT: root,
+      TG_RUN_ROOT: join(root, RUN),
+      TG_UI_FONTS: join(REPO, "device/lib/ui/font"),
+      TG_UI_KEYS: "OK,BACK",
+    },
+  });
+  assert.equal(r.status, 0, `finder exited ${r.status}:\n${r.stderr}`);
+  const cfg = readFileSync(join(root, CONFIG, "analog.conf"), "utf8");
+  assert.match(cfg, /vtx_preset=25 mW/);
+  assert.match(cfg, /rssi_1m=-35/);
+  assert.match(cfg, /rssi_1m_25mw=-42/);
+});
+
 test("finder sends parktronic BEEP datagram to run/analog/beep.sock", async () => {
   const root = makeRoot();
   const telemPath = join(root, RUN, "analog/telemetry");

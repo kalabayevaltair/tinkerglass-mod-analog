@@ -51,6 +51,8 @@ typedef struct {
     int      pack_limit;        /* 1..20 */
     int      dist_show;         /* 1: show ~XX m distance estimate */
     char     dist_text[12];     /* "~12 m", "~<1 m", "-- m" */
+    int      hist_show;         /* 1: show 30 s RSSI sparkline (default 0) */
+    int8_t   hist_db[30];       /* oldest..newest dB (-100..-20) or -127 empty */
 } g3h_params_t;
 
 #define G3H_MAIN_CAP   (240 * 520)  /* fits XLARGE 4:3 (230x500) and XLARGE Center (1320x70) */
@@ -650,6 +652,34 @@ static void g3h_fmt_pack(int count, int limit, char out[16])
     *p = '\0';
 }
 
+/* Compact 30-second RSSI sparkline inside a dark rounded pill at (x, y, sw, sh). */
+static void g3h_draw_sparkline(uint32_t *buf, int w, int h, float x, float y, float sw, float sh,
+                               const int8_t hist[30], float k)
+{
+    g3h_draw_rot_rrect(buf, w, h, x + sw * 0.5f, y + sh * 0.5f, sw * 0.5f, sh * 0.5f,
+                       4.5f * k, 1.0f, 0.0f, 0x050a10u, 0.62f);
+    const float pad_x = 4.0f * k, pad_y = 3.0f * k;
+    const float inner_w = sw - 2.0f * pad_x, inner_h = sh - 2.0f * pad_y;
+    const float step = inner_w / 30.0f;
+    const float bw = step > 1.6f ? step * 0.72f : step;
+    const float y_bot = y + sh - pad_y;
+    for (int i = 0; i < 30; i++) {
+        const float bx = x + pad_x + (float)i * step + bw * 0.5f;
+        const int v = hist[i];
+        if (v <= -120) {
+            g3h_draw_rot_rrect(buf, w, h, bx, y_bot - 1.2f * k, bw * 0.45f, 0.9f * k,
+                               0.5f * k, 1.0f, 0.0f, 0xffffffu, 0.22f);
+            continue;
+        }
+        float frac = ((float)v - (-95.0f)) / 70.0f;
+        frac = g3h_clampf(frac, 0.12f, 1.0f);
+        const float bh = inner_h * frac;
+        const uint32_t col = v >= -65 ? 0x34f5a4u : v >= -80 ? 0xffbe3bu : 0xff5252u;
+        g3h_draw_rot_rrect(buf, w, h, bx, y_bot - bh * 0.5f, bw * 0.5f, bh * 0.5f,
+                           0.7f * k, 1.0f, 0.0f, col, 0.92f);
+    }
+}
+
 /* The sprite for these parameters, drawn only when they differ from the last ones */
 static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
 {
@@ -683,11 +713,13 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         const float db_w = db_now > db_min ? db_now : db_min;
         const float dist_slot = p->dist_show ? g3h_measure_text("~999+ m", 13.0f * k) + 12.0f * k : 0.0f;
         const float pack_slot = p->pack_show ? g3h_measure_text("PACK 99/20", 13.0f * k) + 26.0f * k : 0.0f;
+        const float hist_slot = p->hist_show ? 98.0f * k : 0.0f;
         const float ant_span = n ? (86.0f * (float)n + 16.0f) * k : 0.0f;
         const float ch_x = 136.0f * k + ant_span;
         const float dist_x = ch_x + ch_w + 10.0f * k + db_w + 12.0f * k;
         const float pack_sep = ch_x + ch_w + 10.0f * k + db_w + dist_slot + 14.0f * k;
-        const float sep3 = pack_sep + pack_slot;
+        const float hist_sep = pack_sep + pack_slot;
+        const float sep3 = hist_sep + hist_slot;
         W = (int)(sep3 + 128.0f * k + 0.5f);
         H = (int)(56.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
@@ -713,6 +745,10 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             g3h_draw_capsule(fg, W, H, pack_sep, 14.0f * k, pack_sep, 42.0f * k, 0.8f * k, hi, 0.22f);
             g3h_draw_text(fg, W, H, pack_sep + 13.0f * k, 21.5f * k, pack_s, 13.0f * k, 1.18f * k, pack_col, 0.95f);
         }
+        if (p->hist_show) {
+            g3h_draw_capsule(fg, W, H, hist_sep, 14.0f * k, hist_sep, 42.0f * k, 0.8f * k, hi, 0.22f);
+            g3h_draw_sparkline(fg, W, H, hist_sep + 8.0f * k, 13.0f * k, 82.0f * k, 30.0f * k, p->hist_db, k);
+        }
         g3h_draw_capsule(fg, W, H, sep3, 14.0f * k, sep3, 42.0f * k, 0.8f * k, hi, 0.22f);
         g3h_draw_battery(fg, W, H, sep3 + 64.0f * k, 18.0f * k, 0.95f * k, p->batt_pct, p->batt_charging);
         c->main_x = (1920 - W) / 2;
@@ -722,7 +758,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         /* In the right bar DJI has the recording's time (y 410 to 450) and its messages (y 678 to 842, "No video signal"
          * too): without a picture the panel is short, and no larger than fits beside that one. */
         const int right = p->side == G3H_SIDE_RIGHT;
-        const float extra_u = (show_dist ? 20.0f : 0.0f) + (p->pack_show ? 22.0f : 0.0f);
+        const float extra_u = (show_dist ? 20.0f : 0.0f) + (p->pack_show ? 22.0f : 0.0f) + (p->hist_show ? 34.0f : 0.0f);
         const float base_u = (n ? 144.0f + 30.0f * (float)n : 134.0f) + 92.0f + extra_u;
         float k = SCALE[size];
         if (right && !n && base_u * k > 220.0f) k = 220.0f / base_u;
@@ -743,8 +779,13 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
             ycur += 20.0f * k;
         }
         g3h_draw_battery(fg, W, H, mid, ycur + 3.0f * k, k, p->batt_pct, p->batt_charging);
+        ycur += 28.0f * k;
         if (p->pack_show) {
-            g3h_draw_text(fg, W, H, mid - g3h_measure_text(pack_s, 12.5f * k) * 0.5f, ycur + 28.0f * k, pack_s, 12.5f * k, 1.12f * k, pack_col, 0.94f);
+            g3h_draw_text(fg, W, H, mid - g3h_measure_text(pack_s, 12.5f * k) * 0.5f, ycur, pack_s, 12.5f * k, 1.12f * k, pack_col, 0.94f);
+            ycur += 22.0f * k;
+        }
+        if (p->hist_show) {
+            g3h_draw_sparkline(fg, W, H, mid - 72.0f * k, ycur + 2.0f * k, 144.0f * k, 28.0f * k, p->hist_db, k);
         }
         c->main_x = p->side == G3H_SIDE_LEFT ? (240 - W) / 2 : 1680 + (240 - W) / 2;
         if (p->vpos == G3H_VPOS_TOP) c->main_y = right && H > 410 - 48 ? (H < 410 ? 410 - H : 0) : 48;
@@ -753,7 +794,7 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
     } else {
         static const float SCALE[G3H_SIZE_COUNT] = { 0.82f, 1.00f, 1.18f, 1.32f };
         const float k = SCALE[size], col = 112.0f * k, x = 14.0f * k + col * (float)((n + 1) / 2);
-        const float extra_w = (p->dist_show || p->pack_show) ? 140.0f * k : 0.0f;
+        const float extra_w = ((p->dist_show || p->pack_show) ? 140.0f * k : 0.0f) + (p->hist_show ? 104.0f * k : 0.0f);
         W = (int)(x + 312.0f * k + extra_w + 0.5f);
         H = (int)(72.0f * k + 0.5f);
         memset(fg, 0, (size_t)W * (size_t)H * 4u);
@@ -766,13 +807,17 @@ static void g3h_update_cache(g3h_cache_t *c, const g3h_params_t *p)
         g3h_draw_text(fg, W, H, x, 44.5f * k, db_s, 13.0f * k, 1.15f * k, lo, 0.90f);
         g3h_draw_design4_goggles(fg, W, H, x + 122.0f * k, 6.0f * k, 66.0f * k, p->used, used > 1, acc, hi);
         g3h_draw_battery(fg, W, H, x + 252.0f * k, 26.0f * k, k, p->batt_pct, p->batt_charging);
+        float fx = x + 334.0f * k;
         if (p->dist_show || p->pack_show) {
-            const float fx = x + 334.0f * k;
             if (p->pack_show)
                 g3h_draw_text(fg, W, H, fx, 16.0f * k, pack_s, 12.5f * k, 1.12f * k, pack_col, 0.95f);
             if (p->dist_show)
                 g3h_draw_text(fg, W, H, fx, p->pack_show ? 43.0f * k : 29.0f * k, show_dist ? p->dist_text : "-- m",
                               12.5f * k, 1.12f * k, 0x38e0ffu, show_dist ? 0.94f : 0.45f);
+            fx += 140.0f * k;
+        }
+        if (p->hist_show) {
+            g3h_draw_sparkline(fg, W, H, fx - 12.0f * k, 18.0f * k, 92.0f * k, 36.0f * k, p->hist_db, k);
         }
         c->main_x = p->side == G3H_SIDE_LEFT ? 52 : 1868 - W;
         c->main_y = p->vpos == G3H_VPOS_TOP ? 40 : p->vpos == G3H_VPOS_MIDDLE ? (1080 - H) / 2 : 1044 - H;

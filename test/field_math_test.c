@@ -8,6 +8,7 @@
 
 #include "../field_math.h"
 #include "../field_pack.h"
+#include "../field_spectrum.h"
 #include "../field_telem.h"
 
 static int fails;
@@ -134,6 +135,72 @@ int main(void)
     CHECK(analog_telem_read(&tr, &out, 50100, 2000) == 0);
     analog_telem_reader_close(&tr);
     unlink(tfile);
+
+    /* 7. VTX power presets */
+    CHECK(field_effective_rssi_1m(FIELD_VTX_STD, -35, -40, -28) == -35);
+    CHECK(field_effective_rssi_1m(FIELD_VTX_25MW, -35, -40, -28) == -40);
+    CHECK(field_effective_rssi_1m(FIELD_VTX_100MW, -35, -40, -28) == -28);
+    CHECK(field_effective_rssi_1m(FIELD_VTX_CUSTOM, -33, -40, -28) == -33);
+    CHECK(!strcmp(field_vtx_preset_key(FIELD_VTX_25MW), "rssi_1m_25mw"));
+    CHECK(!strcmp(field_vtx_preset_key(FIELD_VTX_100MW), "rssi_1m_100mw"));
+    CHECK(!strcmp(field_vtx_preset_key(FIELD_VTX_STD), "rssi_1m"));
+
+    /* 8. RSSI Low Alert: smoothing, hold debounce, cooldown & hysteresis */
+    field_rssi_alert_t al = { 0 };
+    /* Disabled (0) or no video -> never triggers */
+    CHECK(field_rssi_alert_tick(&al, -90.0f, 1, 0, 1000, 4000) == 0);
+    CHECK(field_rssi_alert_tick(&al, -90.0f, 0, -82, 1000, 4000) == 0);
+    /* Start strong (-60), then drop to -86 -> wait for EMA + 600 ms hold */
+    CHECK(field_rssi_alert_tick(&al, -60.0f, 1, -82, 2000, 4000) == 0);
+    int fired = 0;
+    int64_t first_fire = 0;
+    for (int64_t t = 2100; t <= 4500; t += 100) {
+        if (field_rssi_alert_tick(&al, -86.0f, 1, -82, t, 4000)) {
+            fired++;
+            if (!first_fire) first_fire = t;
+        }
+    }
+    CHECK(fired == 1 && first_fire >= 2600);
+    /* During 4 s cooldown -> suppressed; after cooldown -> fires again */
+    int fired_cool = 0;
+    for (int64_t t = first_fire + 100; t < first_fire + 3900; t += 100)
+        fired_cool += field_rssi_alert_tick(&al, -86.0f, 1, -82, t, 4000);
+    CHECK(fired_cool == 0);
+    CHECK(field_rssi_alert_tick(&al, -86.0f, 1, -82, first_fire + 4100, 4000) == 1);
+    /* Recovery above threshold + hysteresis resets */
+    for (int64_t t = first_fire + 4200; t <= first_fire + 6000; t += 100)
+        CHECK(field_rssi_alert_tick(&al, -70.0f, 1, -82, t, 4000) == 0);
+    CHECK(al.below_since_ms == 0);
+
+    /* 9. 30-second RSSI history sparkline ring buffer */
+    field_rssi_hist_t hist;
+    field_rssi_hist_init(&hist);
+    int8_t hcopy[FIELD_HIST_LEN];
+    field_rssi_hist_copy(&hist, hcopy);
+    CHECK(hcopy[0] == FIELD_HIST_NONE && hcopy[FIELD_HIST_LEN - 1] == FIELD_HIST_NONE);
+    for (int s = 0; s < 35; s++) {
+        int db = -90 + s;
+        for (int sub = 0; sub < 5; sub++)
+            (void)field_rssi_hist_push(&hist, db, s == 5 ? 0 : 1, (int64_t)s * 1000 + sub * 200 + 200);
+    }
+    field_rssi_hist_copy(&hist, hcopy);
+    /* After 35 s, newest bin should be close to -56 and oldest around -85 (wraparound) */
+    CHECK(hist.count == FIELD_HIST_LEN);
+    CHECK(hcopy[FIELD_HIST_LEN - 1] >= -58 && hcopy[FIELD_HIST_LEN - 1] <= -55);
+    CHECK(hcopy[0] == FIELD_HIST_NONE || hcopy[0] <= -80);
+
+    /* 10. Auto-Find VTX (R/F/E/B/A only, ignores Lowband and noise) */
+    analog_spec_t sp;
+    memset(&sp, 0, sizeof sp);
+    for (int i = 0; i < SPEC_TOTAL; i++) { sp.dbm[i] = -92; sp.peak[i] = -90; sp.valid[i] = 1; }
+    /* Flat noise floor -> no active VTX */
+    CHECK(spec_strongest_vtx(&sp, -85, 8) == -1);
+    /* Strong signal ONLY on Lowband L5 (idx 44) -> ignored by R/F/E/B/A Auto-Find */
+    sp.dbm[44] = -35; sp.peak[44] = -34;
+    CHECK(spec_strongest_vtx(&sp, -85, 8) == -1);
+    /* Active VTX on Raceband R5 (idx 4) -> found */
+    sp.dbm[4] = -52; sp.peak[4] = -50;
+    CHECK(spec_strongest_vtx(&sp, -85, 8) == 4);
 
     if (fails) printf("%d failure(s)\n", fails);
     return fails != 0;

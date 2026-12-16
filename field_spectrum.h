@@ -88,6 +88,27 @@ static inline int spec_cleanest(const analog_spec_t *s)
     return best;
 }
 
+/* Auto-Find VTX: strongest active signal across standard bands R/F/E/B/A (0..39, excluding Lowband L).
+ * Requires dbm >= min_dbm and (when a quiet floor channel exists) at least min_snr_db above the cleanest floor. */
+static inline int spec_strongest_vtx(const analog_spec_t *s, int min_dbm, int min_snr_db)
+{
+    int best = -1;
+    const int limit = 5 * SPEC_NCH; /* R, F, E, B, A only (no L1-L8) */
+    for (int i = 0; i < limit; i++) {
+        if (!spec_tunable_idx(i) || !s->valid[i]) continue;
+        if (best < 0 || s->dbm[i] > s->dbm[best] ||
+            (s->dbm[i] == s->dbm[best] && s->peak[i] > s->peak[best])) {
+            best = i;
+        }
+    }
+    if (best < 0 || s->dbm[best] < min_dbm) return -1;
+    if (min_snr_db > 0) {
+        const int floor_idx = spec_cleanest(s);
+        if (floor_idx >= 0 && s->dbm[best] - s->dbm[floor_idx] < min_snr_db) return -1;
+    }
+    return best;
+}
+
 typedef struct {
     analog_spec_t *map;
     char path[256];

@@ -46,9 +46,12 @@
 #define C_RED      0xffe5484du
 
 typedef struct {
-    int rssi_1m;      /* -75..-10 */
-    int dist_env;     /* FIELD_ENV_OPEN / FIELD_ENV_OBSTACLES */
-    int pack_limit;   /* 1..20 */
+    int rssi_1m;       /* -75..-10 (Standard / Custom) */
+    int rssi_1m_25mw;  /* -75..-10 (25 mW preset) */
+    int rssi_1m_100mw; /* -75..-10 (100 mW+ preset) */
+    int vtx_preset;    /* FIELD_VTX_STD / 25MW / 100MW / CUSTOM */
+    int dist_env;      /* FIELD_ENV_OPEN / FIELD_ENV_OBSTACLES */
+    int pack_limit;    /* 1..20 */
 } cfg_t;
 
 static char g_cfg_path[TGC_PATH_MAX];
@@ -57,6 +60,9 @@ static char g_pack_path[TGC_PATH_MAX];
 static void load_cfg(cfg_t *c)
 {
     c->rssi_1m = -35;
+    c->rssi_1m_25mw = -40;
+    c->rssi_1m_100mw = -28;
+    c->vtx_preset = FIELD_VTX_STD;
     c->dist_env = FIELD_ENV_OPEN;
     c->pack_limit = 6;
     char buf[4096];
@@ -69,6 +75,17 @@ static void load_cfg(cfg_t *c)
         if (!strcmp(line, "rssi_1m")) {
             int v = atoi(eq);
             if (v >= -75 && v <= -10) c->rssi_1m = v;
+        } else if (!strcmp(line, "rssi_1m_25mw")) {
+            int v = atoi(eq);
+            if (v >= -75 && v <= -10) c->rssi_1m_25mw = v;
+        } else if (!strcmp(line, "rssi_1m_100mw")) {
+            int v = atoi(eq);
+            if (v >= -75 && v <= -10) c->rssi_1m_100mw = v;
+        } else if (!strcmp(line, "vtx_preset")) {
+            if (!strcmp(eq, "25 mW")) c->vtx_preset = FIELD_VTX_25MW;
+            else if (!strcmp(eq, "100 mW+")) c->vtx_preset = FIELD_VTX_100MW;
+            else if (!strcmp(eq, "Custom")) c->vtx_preset = FIELD_VTX_CUSTOM;
+            else c->vtx_preset = FIELD_VTX_STD;
         } else if (!strcmp(line, "dist_env")) {
             c->dist_env = !strcmp(eq, "Obstacles") ? FIELD_ENV_OBSTACLES : FIELD_ENV_OPEN;
         } else if (!strcmp(line, "pack_limit")) {
@@ -302,9 +319,11 @@ static void draw(tg_ui *ui, const view_t *v, int64_t now_ms)
     tg_ui_outline(ui, 1144, dy, 736, dh, 18, 1, C_BORDER);
     tg_ui_text(ui, TG_FONT_SMALL, 1180, dy + 22, "ESTIMATED DISTANCE", C_MUTED);
 
+    const int eff_ref1m = field_effective_rssi_1m(v->cfg.vtx_preset, v->cfg.rssi_1m,
+                                                  v->cfg.rssi_1m_25mw, v->cfg.rssi_1m_100mw);
     char dist_s[24];
     if (v->have_telem) {
-        double d = field_distance_m((double)v->smooth_db, (double)v->cfg.rssi_1m, v->cfg.dist_env);
+        double d = field_distance_m((double)v->smooth_db, (double)eff_ref1m, v->cfg.dist_env);
         field_format_dist(d, 1, dist_s, sizeof dist_s);
     } else {
         field_format_dist(0.0, 0, dist_s, sizeof dist_s);
@@ -312,11 +331,18 @@ static void draw(tg_ui *ui, const view_t *v, int64_t now_ms)
     const int dtw = tg_ui_text_width(ui, TG_FONT_TITLE, dist_s);
     tg_ui_text(ui, TG_FONT_TITLE, 1144 + (736 - dtw) / 2, dy + 88, dist_s, v->have_telem ? C_CYAN : C_MUTED);
 
-    char cal_s[80];
-    snprintf(cal_s, sizeof cal_s, "1m REF: %d dB   ·   ENV: %s (n=%.1f)",
-             v->cfg.rssi_1m,
-             v->cfg.dist_env == FIELD_ENV_OBSTACLES ? "Obstacles" : "Open",
-             field_env_exponent(v->cfg.dist_env));
+    char cal_s[96];
+    if (v->cfg.vtx_preset != FIELD_VTX_STD) {
+        snprintf(cal_s, sizeof cal_s, "1m [%s]: %d dB  ·  ENV: %s (n=%.1f)",
+                 field_vtx_preset_name(v->cfg.vtx_preset), eff_ref1m,
+                 v->cfg.dist_env == FIELD_ENV_OBSTACLES ? "Obstacles" : "Open",
+                 field_env_exponent(v->cfg.dist_env));
+    } else {
+        snprintf(cal_s, sizeof cal_s, "1m REF: %d dB   ·   ENV: %s (n=%.1f)",
+                 eff_ref1m,
+                 v->cfg.dist_env == FIELD_ENV_OBSTACLES ? "Obstacles" : "Open",
+                 field_env_exponent(v->cfg.dist_env));
+    }
     const int clw = tg_ui_text_width(ui, TG_FONT_SMALL, cal_s);
     tg_ui_text(ui, TG_FONT_SMALL, 1144 + (736 - clw) / 2, dy + 184, cal_s, C_TEXT);
 
@@ -417,11 +443,18 @@ int main(int argc, char **argv)
                 if (ref > -10) ref = -10;
                 char sval[16];
                 snprintf(sval, sizeof sval, "%d", ref);
-                if (save_cfg_kv("rssi_1m", sval) == 0) {
-                    v.cfg.rssi_1m = ref;
-                    snprintf(v.note, sizeof v.note, "CALIBRATED 1m = %d dB", ref);
+                const char *cal_key = field_vtx_preset_key(v.cfg.vtx_preset);
+                if (save_cfg_kv(cal_key, sval) == 0) {
+                    if (v.cfg.vtx_preset == FIELD_VTX_25MW) v.cfg.rssi_1m_25mw = ref;
+                    else if (v.cfg.vtx_preset == FIELD_VTX_100MW) v.cfg.rssi_1m_100mw = ref;
+                    else v.cfg.rssi_1m = ref;
+                    if (v.cfg.vtx_preset != FIELD_VTX_STD)
+                        snprintf(v.note, sizeof v.note, "CALIBRATED %s = %d dB",
+                                 field_vtx_preset_name(v.cfg.vtx_preset), ref);
+                    else
+                        snprintf(v.note, sizeof v.note, "CALIBRATED 1m = %d dB", ref);
                     v.note_until_ms = now_ms + 3000;
-                    tgc_log('I', "analog", "finder: calibrated rssi_1m=%d dB", ref);
+                    tgc_log('I', "analog", "finder: calibrated %s=%d dB", cal_key, ref);
                     if (!v.muted) (void)analog_beep_send(&beep_fd, 3200, 12, 45);
                 } else {
                     snprintf(v.note, sizeof v.note, "FAILED TO SAVE CALIBRATION");

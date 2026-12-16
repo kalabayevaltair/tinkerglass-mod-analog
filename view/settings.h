@@ -21,13 +21,19 @@ typedef struct {
     int cp_offload;     /* four antennas: run MRC on Sparrow2 CP core (IQP_F_CP_OFFLOAD) */
     /* the reception HUD (hud.c), g3_analog_hud.h's G3H_* values */
     int hud_side, hud_vpos, hud_size;
-    /* Field Toolkit: pack counter & distance estimate */
+    /* Field Toolkit: pack counter, distance, presets, low-RSSI alert & history */
     int pack_counter;   /* 1: show PACK X/Y in HUD and auto-count battery swaps */
     int pack_limit;     /* 1..20 (default 6) */
     int pack_gap_s;     /* 5..15 s of video loss before auto-increment (default 7) */
     int show_distance;  /* 1: show ~XX m distance estimate in HUD */
     int dist_env;       /* 0: Open (n=2.0), 1: Obstacles (n=2.8) */
     int rssi_1m;        /* calibrated reference signal_db at 1 m (-75..-10, default -35) */
+    int vtx_preset;     /* 0: Standard, 1: 25 mW, 2: 100 mW+, 3: Custom */
+    int rssi_1m_25mw;   /* 1 m reference for 25 mW preset (-75..-10, default -40) */
+    int rssi_1m_100mw;  /* 1 m reference for 100 mW+ preset (-75..-10, default -28) */
+    int rssi_alert_db;  /* 0: Off, else -90..-75 dB low-RSSI beep threshold */
+    int hud_rssi_hist;  /* 1: show 30 s RSSI sparkline in HUD (default 0) */
+    int quickbar_tools; /* 1: show Spectrum & Finder tiles in quick bar (default 0) */
 } analog_settings_t;
 
 /* Defaults for what the file does not say, or when there is no file */

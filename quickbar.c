@@ -42,6 +42,8 @@
 #define RADIO_MAX 5969
 #define POLL_MS 250
 #define CHANNELS_ENTRY "analog.0"   /* mod.json's first menu entry: Analog Channel */
+#define SPECTRUM_ENTRY "analog.2"   /* mod.json's 5.8 GHz Spectrum entry */
+#define FINDER_ENTRY   "analog.3"   /* mod.json's Drone Finder entry */
 
 /* As in view/scan.c */
 #define NBANDS 11
@@ -95,7 +97,6 @@ static void band_step(int *b, int *c, int dir)
 
 /* ---- the bar's place and look --------------------------------------------- */
 
-#define TILES 5
 #define TILE_W 210
 #define TILE_H 132
 #define GAP 14
@@ -105,9 +106,7 @@ static void band_step(int *b, int *c, int dir)
 #define UNIT_LIFT 12
 #define BARS_LIFT 35
 #define VALUE_DROP 10                   /* the values a little below the middle: the caption is above them */
-#define BAR_W (TILES * TILE_W + (TILES - 1) * GAP + SEP + 2 * PAD)
 #define BAR_H (TILE_H + 2 * PAD)
-#define BAR_X ((TG_UI_W - BAR_W) / 2)
 #define BAR_Y (TG_UI_H - BAR_H - 36)
 
 #define C_BAR      0xd8101214u
@@ -121,7 +120,10 @@ static void band_step(int *b, int *c, int dir)
 #define C_PENDING  0xffffb020u
 #define C_GOOD     0xff3ec46du
 
-enum { T_SEARCH, T_BAND, T_CHANNEL, T_FREQ, T_SIGNAL };
+enum { T_SEARCH, T_BAND, T_CHANNEL, T_SPECTRUM, T_FINDER, T_FREQ, T_SIGNAL };
+
+static int g_tools;
+static int g_bar_w, g_bar_x;
 
 typedef struct {
     int band, channel;             /* what Band and Channel show */
@@ -134,6 +136,7 @@ typedef struct {
 /* ---- files ------------------------------------------------------------------ */
 
 static char g_dir[TGC_PATH_MAX], g_conf[TGC_PATH_MAX], g_status[TGC_PATH_MAX], g_cmd[TGC_PATH_MAX];
+static char g_cfg_file[TGC_PATH_MAX];
 
 static const char *kv_find(const char *text, const char *key)
 {
@@ -254,6 +257,25 @@ static int search(void)
     return 0;
 }
 
+static int launch_tool(const char *entry, int check_armed)
+{
+    char p[TGC_PATH_MAX], prefix[TGC_PATH_MAX], path[TG_REQUEST_PATH], req[64];
+    if (check_armed && access(tgc_join(p, sizeof p, g_dir, FILES_FLYING), F_OK) == 0) return -2;
+    const char *run_root = getenv("TG_RUN_ROOT");
+    tgc_join(prefix, sizeof prefix, run_root && *run_root ? run_root : TG_PATH_RUN, TG_FILE_LAUNCH);
+    int n = snprintf(req, sizeof req, "%s\n", entry);
+    if (n <= 0 || tg_request_put(prefix, "quickbar", req, (size_t)n, path, sizeof path) != 0) return -1;
+    tgc_log('I', "analog", "quickbar: launch %s", entry);
+    return 0;
+}
+
+static int load_quickbar_tools(void)
+{
+    char buf[4096];
+    if (tgc_read(g_cfg_file, buf, sizeof buf) <= 0) return 0;
+    return kv_int(buf, "quickbar_tools", 0) == 1;
+}
+
 /* ---- drawing ------------------------------------------------------------------ */
 
 /* a small filled triangle, pointing up (dir -1) or down (1), centred on cx with its flat side at y */
@@ -274,12 +296,22 @@ static void bars(tg_ui *ui, int x, int y, int level, uint32_t on)
     }
 }
 
-static int tile_x(int i) { return BAR_X + PAD + i * (TILE_W + GAP) + (i >= T_FREQ ? SEP : 0); }
+static int tile_slot(int t)
+{
+    if (!g_tools && t >= T_FREQ) return t - 2;
+    return t;
+}
 
-static void tile(tg_ui *ui, int i, int focused, const char *caption, const char *value, const char *unit,
+static int tile_x(int t)
+{
+    const int i = tile_slot(t);
+    return g_bar_x + PAD + i * (TILE_W + GAP) + (t >= T_FREQ ? SEP : 0);
+}
+
+static void tile(tg_ui *ui, int t, int focused, const char *caption, const char *value, const char *unit,
                  uint32_t value_color, int arrows, int shift, uint32_t fill)
 {
-    const int x = tile_x(i), y = BAR_Y + PAD;
+    const int x = tile_x(t), y = BAR_Y + PAD;
     tg_ui_rect(ui, x, y, TILE_W, TILE_H, 18, fill ? fill : focused ? C_TILE_ON : C_TILE);
     if (focused) tg_ui_outline(ui, x, y, TILE_W, TILE_H, 18, 3, C_FOCUS);
     const int cw = tg_ui_text_width(ui, TG_FONT_SMALL, caption);
@@ -300,9 +332,9 @@ static void tile(tg_ui *ui, int i, int focused, const char *caption, const char 
 static void draw(tg_ui *ui, const state_t *s, int focus, const char *search_note, const char *apply_note)
 {
     uint32_t *px = tg_ui_pixels(ui);
-    for (int y = BAR_Y; y < BAR_Y + BAR_H; y++) memset(px + (size_t)y * TG_UI_W + BAR_X, 0, BAR_W * 4);
-    tg_ui_rect(ui, BAR_X, BAR_Y, BAR_W, BAR_H, 28, C_BAR);
-    tg_ui_outline(ui, BAR_X, BAR_Y, BAR_W, BAR_H, 28, 1, C_BAR_EDGE);
+    for (int y = BAR_Y; y < BAR_Y + BAR_H; y++) memset(px + (size_t)y * TG_UI_W + g_bar_x, 0, (size_t)g_bar_w * 4);
+    tg_ui_rect(ui, g_bar_x, BAR_Y, g_bar_w, BAR_H, 28, C_BAR);
+    tg_ui_outline(ui, g_bar_x, BAR_Y, g_bar_w, BAR_H, 28, 1, C_BAR_EDGE);
     const int sep = tile_x(T_FREQ) - SEP / 2 - GAP / 2;
     tg_ui_rect(ui, sep - 1, BAR_Y + PAD + 18, 2, TILE_H - 36, 1, C_BAR_EDGE);
 
@@ -315,6 +347,10 @@ static void draw(tg_ui *ui, const state_t *s, int focus, const char *search_note
          search_note ? C_PENDING : C_VALUE, 0, 0, 0);
     tile(ui, T_BAND, focus == T_BAND, "BAND", band, NULL, pending ? C_PENDING : C_VALUE, focus == T_BAND, 0, 0);
     tile(ui, T_CHANNEL, focus == T_CHANNEL, "CHANNEL", ch, NULL, pending ? C_PENDING : C_VALUE, focus == T_CHANNEL, 0, 0);
+    if (g_tools) {
+        tile(ui, T_SPECTRUM, focus == T_SPECTRUM, "SPECTRUM", "5.8G", NULL, C_VALUE, 0, 0, 0);
+        tile(ui, T_FINDER, focus == T_FINDER, "FINDER", "Find", NULL, C_VALUE, 0, 0, 0);
+    }
     /* what OK would tune, or what the last OK did */
     if (apply_note) tile(ui, T_FREQ, 0, "FREQUENCY", apply_note, NULL, C_PENDING, 0, 0, 0);
     else tile(ui, T_FREQ, 0, pending ? "OK TO TUNE" : "FREQUENCY", fr, "MHz", pending ? C_PENDING : C_VALUE, 0, 0, 0);
@@ -334,12 +370,25 @@ static void draw(tg_ui *ui, const state_t *s, int focus, const char *search_note
 
 int main(void)
 {
+    char cfg_dir[TGC_PATH_MAX];
     tgc_path(g_dir, sizeof g_dir, TG_PATH_ANALOG_DIR);
     tgc_join(g_conf, sizeof g_conf, g_dir, "analog.conf");
     tgc_join(g_status, sizeof g_status, g_dir, "analog.status");
     tgc_join(g_cmd, sizeof g_cmd, g_dir, "analog.cmd");
+    const char *env_cfg = getenv("TG_CONFIG_FILE");
+    if (env_cfg && *env_cfg) snprintf(g_cfg_file, sizeof g_cfg_file, "%s", env_cfg);
+    else {
+        tgc_path(cfg_dir, sizeof cfg_dir, TG_PATH_CONFIG);
+        tgc_join(g_cfg_file, sizeof g_cfg_file, cfg_dir, "analog.conf");
+    }
 
-    tg_ui *ui = tg_ui_open_popup_at("analog", BAR_X, BAR_Y, BAR_W, BAR_H);
+    g_tools = load_quickbar_tools();
+    const int ntiles = g_tools ? 7 : 5;
+    g_bar_w = ntiles * TILE_W + (ntiles - 1) * GAP + SEP + 2 * PAD;
+    g_bar_x = (TG_UI_W - g_bar_w) / 2;
+    const int max_focus = g_tools ? T_FINDER : T_CHANNEL;
+
+    tg_ui *ui = tg_ui_open_popup_at("analog", g_bar_x, BAR_Y, g_bar_w, BAR_H);
     if (!ui) return 1;
     tg_ui_key_sounds(ui);
     tg_ui_key_sound(ui, TG_UI_UP);      /* the push that opened the bar */
@@ -366,7 +415,7 @@ int main(void)
         int close_after = 0;
         switch (k) {
         case TG_UI_LEFT: if (focus > T_SEARCH) focus--; break;
-        case TG_UI_RIGHT: if (focus < T_CHANNEL) focus++; break;
+        case TG_UI_RIGHT: if (focus < max_focus) focus++; break;
         case TG_UI_UP:
         case TG_UI_DOWN: {
             const int dir = k == TG_UI_UP ? 1 : -1;
@@ -381,6 +430,14 @@ int main(void)
                 const int r = search();
                 if (r == 0) close_after = 1;
                 else { search_note = r == -2 ? "Armed" : "Failed"; search_armed = 0; }
+            } else if (g_tools && focus == T_SPECTRUM) {
+                const int r = launch_tool(SPECTRUM_ENTRY, 1);
+                if (r == 0) close_after = 1;
+                else apply_note = r == -2 ? "Armed" : "Failed";
+            } else if (g_tools && focus == T_FINDER) {
+                const int r = launch_tool(FINDER_ENTRY, 0);
+                if (r == 0) close_after = 1;
+                else apply_note = "Failed";
             } else if (s.band != s.tuned_band || s.channel != s.tuned_channel) {
                 const int r = tune(&s);
                 if (r == 0) { s.tuned_band = s.band; s.tuned_channel = s.channel; }

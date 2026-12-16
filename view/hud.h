@@ -25,6 +25,7 @@ typedef struct {
     int batt_pct;           /* 0..100 goggles battery from dji_sys log, or -1 if unavailable */
     int batt_charging;      /* 1 while charging */
     int pack_count;         /* current flown pack counter (0..99) */
+    const int8_t *rssi_hist;/* optional 30-bin RSSI history (NULL when disabled) */
 } hud_in_t;
 
 /* The goggles' battery, from the last whole report in dji_sys' log (as tgd.c). 1 = found, `at` is its

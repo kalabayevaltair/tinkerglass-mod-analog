@@ -162,4 +162,131 @@ static inline int field_parktronic_hz(float rssi_db)
     return (int)lrintf(2200.0f + t * 1200.0f);
 }
 
+/* ---- VTX power calibration presets (1 m reference slots) ---- */
+enum {
+    FIELD_VTX_STD = 0,     /* Standard single rssi_1m (default) */
+    FIELD_VTX_25MW = 1,    /* 25 mW preset slot (rssi_1m_25mw) */
+    FIELD_VTX_100MW = 2,   /* 100 mW+ preset slot (rssi_1m_100mw) */
+    FIELD_VTX_CUSTOM = 3,  /* Custom slot (rssi_1m) */
+};
+
+static inline int field_effective_rssi_1m(int preset, int rssi_1m, int rssi_1m_25mw, int rssi_1m_100mw)
+{
+    if (preset == FIELD_VTX_25MW) return rssi_1m_25mw;
+    if (preset == FIELD_VTX_100MW) return rssi_1m_100mw;
+    return rssi_1m;
+}
+
+static inline const char *field_vtx_preset_name(int preset)
+{
+    switch (preset) {
+    case FIELD_VTX_25MW:   return "25 mW";
+    case FIELD_VTX_100MW:  return "100 mW+";
+    case FIELD_VTX_CUSTOM: return "Custom";
+    default:               return "Standard";
+    }
+}
+
+static inline const char *field_vtx_preset_key(int preset)
+{
+    if (preset == FIELD_VTX_25MW) return "rssi_1m_25mw";
+    if (preset == FIELD_VTX_100MW) return "rssi_1m_100mw";
+    return "rssi_1m";
+}
+
+/* ---- RSSI Low Alert with EMA smoothing, debounce, hysteresis & cooldown ---- */
+#define FIELD_ALERT_HOLD_MS     600
+#define FIELD_ALERT_COOLDOWN_MS 4000
+
+typedef struct {
+    field_ema_t ema;
+    int64_t below_since_ms;
+    int64_t last_beep_ms;
+} field_rssi_alert_t;
+
+static inline void field_rssi_alert_reset(field_rssi_alert_t *a)
+{
+    a->ema.init = 0;
+    a->below_since_ms = 0;
+}
+
+/* Returns 1 when a low-RSSI warning beep should be emitted, 0 otherwise. */
+static inline int field_rssi_alert_tick(field_rssi_alert_t *a, float signal_db, int video_ok,
+                                        int threshold_db, int64_t now_ms, int64_t cooldown_ms)
+{
+    if (threshold_db >= 0 || !video_ok) {
+        field_rssi_alert_reset(a);
+        return 0;
+    }
+    if (cooldown_ms < 500) cooldown_ms = FIELD_ALERT_COOLDOWN_MS;
+    float smooth = field_ema_update(&a->ema, signal_db, now_ms, 500.0f);
+    if (smooth < (float)threshold_db) {
+        if (a->below_since_ms <= 0) a->below_since_ms = now_ms;
+        if (now_ms - a->below_since_ms >= FIELD_ALERT_HOLD_MS &&
+            (a->last_beep_ms <= 0 || now_ms - a->last_beep_ms >= cooldown_ms)) {
+            a->last_beep_ms = now_ms;
+            return 1;
+        }
+    } else if (smooth >= (float)threshold_db + 1.5f) {
+        a->below_since_ms = 0;
+    }
+    return 0;
+}
+
+/* ---- 30-second RSSI history sparkline ring buffer (1 Hz bins) ---- */
+#define FIELD_HIST_LEN  30
+#define FIELD_HIST_NONE ((int8_t)-127)
+
+typedef struct {
+    int8_t samples[FIELD_HIST_LEN];
+    int head;
+    int count;
+    int64_t bucket_ms;
+    int acc_sum;
+    int acc_n;
+} field_rssi_hist_t;
+
+static inline void field_rssi_hist_init(field_rssi_hist_t *h)
+{
+    for (int i = 0; i < FIELD_HIST_LEN; i++) h->samples[i] = FIELD_HIST_NONE;
+    h->head = 0;
+    h->count = 0;
+    h->bucket_ms = 0;
+    h->acc_sum = 0;
+    h->acc_n = 0;
+}
+
+/* Feed samples (e.g. at 5 Hz); commits a 1 s average into the 30 s ring. Returns 1 on new bin. */
+static inline int field_rssi_hist_push(field_rssi_hist_t *h, int signal_db, int video_ok, int64_t now_ms)
+{
+    if (video_ok) {
+        int clamped = signal_db < -100 ? -100 : signal_db > -20 ? -20 : signal_db;
+        h->acc_sum += clamped;
+        h->acc_n++;
+    }
+    if (h->bucket_ms <= 0) {
+        h->bucket_ms = now_ms;
+        return 0;
+    }
+    if (now_ms - h->bucket_ms < 1000) return 0;
+    int8_t v = h->acc_n > 0 ? (int8_t)(h->acc_sum / h->acc_n) : FIELD_HIST_NONE;
+    h->samples[h->head] = v;
+    h->head = (h->head + 1) % FIELD_HIST_LEN;
+    if (h->count < FIELD_HIST_LEN) h->count++;
+    h->bucket_ms = now_ms;
+    h->acc_sum = 0;
+    h->acc_n = 0;
+    return 1;
+}
+
+/* Copy 30 bins oldest -> newest into out[], left-padded with FIELD_HIST_NONE. */
+static inline void field_rssi_hist_copy(const field_rssi_hist_t *h, int8_t out[FIELD_HIST_LEN])
+{
+    const int pad = FIELD_HIST_LEN - h->count;
+    for (int i = 0; i < pad; i++) out[i] = FIELD_HIST_NONE;
+    const int oldest = (h->head - h->count + FIELD_HIST_LEN) % FIELD_HIST_LEN;
+    for (int i = 0; i < h->count; i++)
+        out[pad + i] = h->samples[(oldest + i) % FIELD_HIST_LEN];
+}
+
 #endif /* ANALOG_FIELD_MATH_H */

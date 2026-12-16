@@ -1,13 +1,14 @@
 # Analog FPV — Field Toolkit (`analog`)
 
-> Community fork of [`tinkerglass-org/tinkerglass-mod-analog`](https://github.com/tinkerglass-org/tinkerglass-mod-analog) adding a 4-in-1 **Field Toolkit** for **DJI Goggles 3** (`zv902`, firmware `01.00.1600`, build `38460`) on [tinkerglass](https://github.com/tinkerglass-org/tinkerglass).
+> Community fork of [`tinkerglass-org/tinkerglass-mod-analog`](https://github.com/tinkerglass-org/tinkerglass-mod-analog) adding the **Field Toolkit** (`v0.5.0`) for **DJI Goggles 3** (`zv902`, firmware `01.00.1600`, build `38460`) on [tinkerglass](https://github.com/tinkerglass-org/tinkerglass).
 
 Analog 5.8 GHz video on the DJI Goggles 3, received directly by their own 4-antenna O4 radio — no receiver module, no PC, nothing to solder: **ANALOG** appears as an aircraft in the stock **Select Aircraft** menu.
 
 ```text
 VTX ))) Goggles 3 O4 radio ─ receive hook ─USB─► analog_view ─ FM, NTSC/PAL ─► VIDEO0, below the stock UI
-                                                      ├──► Reception HUD (Pack Counter + Distance)
-                                                      └──► 20 Hz 4-antenna telemetry ─► Drone Finder + Buzzer
+                                                      ├──► Reception HUD (Pack Counter, Distance, optional 30 s RSSI History)
+                                                      ├──► RSSI Low Alert ─► beep.sock (BuzzerManager)
+                                                      └──► 20 Hz 4-antenna telemetry ─► Drone Finder + Parktronic Buzzer
 ```
 
 Status: **beta**, DJI Goggles 3 with firmware `01.00.1600` (build `38460`) only. On any other firmware the mod changes nothing. See [docs/safety.md](https://github.com/tinkerglass-org/tinkerglass/blob/main/docs/safety.md) for what has been validated.
@@ -30,18 +31,19 @@ Status: **beta**, DJI Goggles 3 with firmware `01.00.1600` (build `38460`) only.
 
 All tools are accessible from **More > tinkerglass > Mods > Analog FPV** on the goggles.
 
-### 1. 5.8 GHz Spectrum Analyzer (`5.8 GHz Spectrum`)
+### 1. 5.8 GHz Spectrum Analyzer & Auto-Find VTX (`5.8 GHz Spectrum`)
 
 - Sweeps all **48 standard FPV channels** across 6 bands (`R, F, E, B, A, L`) continuously through the goggles' Sparrow2 radio (`service.c` + `view/scan.c`) and draws a live graphical histogram via `core.display`.
 - Automatically highlights the **cleanest channel** on the band and displays frequency, noise floor, and live signal bar for the selected channel.
+- **Auto-Find VTX:** focusable **`AUTO-FIND VTX`** button in the header (`UP` from band `R`) scans active signals across standard bands **`R/F/E/B/A`** (excluding Lowband `L` / `L1–L4`) and tunes the strongest active transmitter immediately on `OK`.
 - Channels **`L1–L4` (`5333–5453 MHz`)** are clearly marked **`N/A`** because the Sparrow2 radio's hardware tuning range is `5470–5969 MHz`.
 - Respects the O4 safety gate: scanning and tuning are refused while a connected O4 aircraft is armed.
 
 | Joystick | Action |
 |---|---|
 | `Left` / `Right` | Select previous / next channel |
-| `Up` / `Down` | Jump to previous / next band (`R / F / E / B / A / L`) |
-| `OK` | Tune selected channel immediately and return to video |
+| `Up` / `Down` | Jump between bands (`R / F / E / B / A / L`) and the top **`AUTO-FIND VTX`** button |
+| `OK` | Tune selected channel — or lock onto the strongest VTX when **`AUTO-FIND VTX`** is focused |
 | `Back` | Exit analyzer and restore previous channel |
 
 ### 2. Drone Finder Mode (`Drone Finder`)
@@ -49,29 +51,31 @@ All tools are accessible from **More > tinkerglass > Mods > Analog FPV** on the 
 - Fullscreen `core.display` popup rendered over live analog video, fed by `20 Hz` 4-antenna telemetry from `analog_view`.
 - **Smoothed RSSI bar** (`0.4 s` EMA) alongside a sliding **5-second peak (`MAX`)** indicator.
 - **Left / Right direction arrows (`←` / `→`)** computed from the smoothed dB difference between the goggles' fold-out antennas **`A2` (left)** and **`A3` (right)**, plus live per-antenna signal meters for all four antennas (`A2`, `R0`, `R1`, `A3`; requires `Antennas = All four`).
+- **VTX power calibration presets (`vtx_preset`):** supports `Standard` (default single `rssi_1m`), `25 mW` (`rssi_1m_25mw`), `100 mW+` (`rssi_1m_100mw`), and `Custom` — pressing `OK` (`Set 1m`) saves into the active preset slot.
 - **Acoustic parktronic buzzer:** drives the goggles' built-in piezo buzzer via DJI's `BuzzerManager::playBack` over a dedicated `run/analog/beep.sock` bridge (coexists cleanly with `tinkerglass-mod-sounds`). Beep interval shortens and tone pitch rises as signal strength increases.
 
 | Joystick | Action |
 |---|---|
-| `OK` | Calibrate reference level at 1 meter (**`Set 1m`** → saves `rssi_1m` to `analog.conf`) |
+| `OK` | Calibrate reference level at 1 meter (**`Set 1m`** → saves active preset's `rssi_1m*` key to `analog.conf`) |
 | `Up` / `Down` | Toggle propagation environment (**`Open n=2.0`** / **`Obstacles n=2.8`**) |
 | `Left` / `Right` | Mute / unmute parktronic beeper |
 | `Back` | Close Drone Finder |
 
-### 3. Pack Counter (`PACK X/Y`)
+### 3. Pack Counter & Optional 30 s RSSI History (`PACK X/Y`)
 
 - Compact battery counter widget integrated directly into the **Reception HUD** (`core.display` overlay) with persistent state (`packs.state`).
 - **Auto-increment:** when analog video drops out for at least `pack_gap_s` (`5–15 s`, default `7 s` — e.g. swapping a 1S/LiPo pack on a quad) and locks back in cleanly, the counter increments by `+1`.
 - Configurable session limit (`pack_limit`, `1–20`, default `6`, highlighted amber once reached) and a one-click **`Reset pack counter`** action in the mod menu.
+- **Optional 30 s RSSI History (`hud_rssi_hist`, default `Off`):** adds a compact 30-second color-coded sparkline graph inside the Reception HUD (supported in `Center`, 4:3 sidebars, and 16:9 strip).
 
-### 4. Approximate RSSI Distance (`~XX m`)
+### 4. RSSI Low Alert, Approximate Distance & Optional Quickbar Shortcuts
 
-- Estimates distance to the VTX using the log-distance path-loss model:
+- **RSSI Low Alert (`rssi_alert`, default `Off`):** configurable threshold (`-75 dB` … `-90 dB`). When smoothed RSSI stays below the threshold during live analog reception, emits a short piezo warning beep through `beep.sock` with a 4-second cooldown (automatically suppressed on `NO SIG` or while a popup such as Drone Finder is open).
+- **Approximate RSSI Distance (`~XX m`):** log-distance path-loss estimate shown in both the Reception HUD and Drone Finder:
 
   $$d = 10^{\frac{\text{RSSI}_{1\text{m}} - \text{RSSI}_{\text{now}}}{10 \cdot n}}$$
 
-- Displayed in both the **Reception HUD** and **Drone Finder Mode**.
-- Supports one-button **`Set 1m`** calibration in Drone Finder (`OK`) or manual adjustment via `rssi_1m` (`-75` to `-10 dB`), plus an environment toggle (`Open: n = 2.0` / `Obstacles: n = 2.8`).
+- **Optional Quickbar Tool Shortcuts (`quickbar_tools`, default `Off`):** when enabled, adds `SPECTRUM` and `FINDER` tiles directly to the analog quick bar (joystick `Up` over live video) for one-click access.
 
 ---
 
@@ -139,7 +143,13 @@ In **More > tinkerglass > Mods > Analog FPV** (or via `tg config analog key=valu
 | `pack_gap_s` | `7 s` | Seconds without analog video before the next video lock counts as a new pack (`5–15 s`). |
 | `show_distance` | `on` | Show approximate distance (`~XX m`) in the HUD and Drone Finder. |
 | `dist_env` | `Open` | Path-loss exponent for distance calculation: `Open` (`n = 2.0`) or `Obstacles` (`n = 2.8`). |
-| `rssi_1m` | `-35 dB` | Calibrated reference signal level at 1 m (`-75` to `-10 dB`; also captured via `OK` / `Set 1m` in Drone Finder). |
+| `rssi_1m` | `-35 dB` | Calibrated reference signal level at 1 m for `Standard` / `Custom` (`-75` to `-10 dB`; also captured via `OK` / `Set 1m` in Drone Finder). |
+| `vtx_preset` | `Standard` | 1 m calibration preset slot (`Standard`, `25 mW`, `100 mW+`, `Custom`). |
+| `rssi_1m_25mw` | `-40 dB` | Calibrated 1 m reference for the `25 mW` VTX preset (`-75` to `-10 dB`). |
+| `rssi_1m_100mw` | `-28 dB` | Calibrated 1 m reference for the `100 mW+` VTX preset (`-75` to `-10 dB`). |
+| `rssi_alert` | `Off` | Low-RSSI piezo warning threshold (`Off`, `-75 dB` … `-90 dB`) with 4 s cooldown during live analog reception. |
+| `hud_rssi_hist` | `off` | Show a compact 30-second RSSI history sparkline inside the Reception HUD. |
+| `quickbar_tools` | `off` | Add `SPECTRUM` and `FINDER` shortcut tiles to the analog quick bar. |
 
 #### Analog receiver & HUD settings
 

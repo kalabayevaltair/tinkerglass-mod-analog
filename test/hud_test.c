@@ -59,11 +59,14 @@ int main(void) {
     CHECK(from("hud_size=Huge\n").hud_size == G3H_SIZE_MEDIUM);         /* not an option: the default */
     /* Field Toolkit settings defaults & parsing */
     CHECK(d.pack_counter == 1 && d.pack_limit == 6 && d.pack_gap_s == 7 && d.show_distance == 1 && d.dist_env == 0 && d.rssi_1m == -35);
-    analog_settings_t ft = from("pack_counter=0\npack_limit=10\npack_gap_s=9\nshow_distance=1\ndist_env=Obstacles\nrssi_1m=-42\n");
+    CHECK(d.vtx_preset == 0 && d.rssi_1m_25mw == -40 && d.rssi_1m_100mw == -28 && d.rssi_alert_db == 0 && d.hud_rssi_hist == 0 && d.quickbar_tools == 0);
+    analog_settings_t ft = from("pack_counter=0\npack_limit=10\npack_gap_s=9\nshow_distance=1\ndist_env=Obstacles\nrssi_1m=-42\nvtx_preset=25 mW\nrssi_1m_25mw=-44\nrssi_1m_100mw=-26\nrssi_alert=-82 dB\nhud_rssi_hist=1\nquickbar_tools=1\n");
     CHECK(ft.pack_counter == 0 && ft.pack_limit == 10 && ft.pack_gap_s == 9 && ft.dist_env == 1 && ft.rssi_1m == -42);
+    CHECK(ft.vtx_preset == 1 && ft.rssi_1m_25mw == -44 && ft.rssi_1m_100mw == -26 && ft.rssi_alert_db == -82 && ft.hud_rssi_hist == 1 && ft.quickbar_tools == 1);
+    CHECK(from("rssi_alert=Off\n").rssi_alert_db == 0);
     /* Clamping out-of-range values */
-    analog_settings_t ftc = from("pack_limit=99\npack_gap_s=2\nrssi_1m=-5\n");
-    CHECK(ftc.pack_limit == 20 && ftc.pack_gap_s == 5 && ftc.rssi_1m == -10);
+    analog_settings_t ftc = from("pack_limit=99\npack_gap_s=2\nrssi_1m=-5\nrssi_1m_25mw=-99\nrssi_alert=-50 dB\n");
+    CHECK(ftc.pack_limit == 20 && ftc.pack_gap_s == 5 && ftc.rssi_1m == -10 && ftc.rssi_1m_25mw == -75 && ftc.rssi_alert_db == 0);
 
     /* the goggles' battery: the last whole report; a look without one keeps the value for a while */
     {
@@ -167,13 +170,17 @@ int main(void) {
         CHECK(hud_lines(&first, 0) == 0 && hud_lines(&first, (uint64_t)255 << 32 | 262) == 97);
     }
 
-    /* every size, side (Left / Right / Center), and vertical position (Bottom / Middle / Top): on screen, inside the buffers */
+    /* every size, side (Left / Right / Center), vertical position, and optional RSSI sparkline: on screen, inside buffers */
+    int8_t sample_hist[FIELD_HIST_LEN];
+    for (int i = 0; i < FIELD_HIST_LEN; i++) sample_hist[i] = (int8_t)(-88 + (i * 2) % 50);
+    for (int hist_on = 0; hist_on < 2; hist_on++)
     for (int beside = 0; beside < 2; beside++) for (int four = 0; four < 2; four++)
         for (int size = 0; size < G3H_SIZE_COUNT; size++) for (int side = G3H_SIDE_LEFT; side <= G3H_SIDE_CENTER; side++)
             for (int vpos = G3H_VPOS_BOTTOM; vpos <= G3H_VPOS_TOP; vpos++) {
                 in = (hud_in_t){ .ants = four ? 15 : 4, .four = four, .power = { 1, 1, 1, 1 }, .bars_beside = beside,
-                                 .video = 1, .sync = 95, .signal_db = -40, .channel = "R8", .batt_pct = 87, .batt_charging = vpos == G3H_VPOS_TOP };
-                d.hud_side = side; d.hud_vpos = vpos; d.hud_size = size;
+                                 .video = 1, .sync = 95, .signal_db = -40, .channel = "R8", .batt_pct = 87,
+                                 .batt_charging = vpos == G3H_VPOS_TOP, .rssi_hist = hist_on ? sample_hist : NULL };
+                d.hud_side = side; d.hud_vpos = vpos; d.hud_size = size; d.hud_rssi_hist = hist_on;
                 hud_params(&in, &d, &shown, &p);
                 g3h_update_cache(&cache, &p);
                 const int x0 = cache.main_x, y0 = cache.main_y, x1 = x0 + cache.main_w, y1 = y0 + cache.main_h;

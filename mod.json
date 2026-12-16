@@ -3,9 +3,9 @@
   "sdk": "^1.0.0",
   "id": "analog",
   "name": "Analog FPV",
-  "version": "0.4.2",
-  "summary": "Analog 5.8 GHz FPV + Field Toolkit (Spectrum, Pack Counter, Drone Finder, Distance).",
-  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it with 4-antenna MRC. Field Toolkit fork adds a real-time 48-channel 5.8 GHz spectrum analyzer (R/F/E/B/A/L), automatic battery Pack Counter in the HUD, fullscreen Drone Finder with smoothed RSSI, 5 s MAX peak, left/right antenna direction arrows (A2 vs A3), acoustic parktronic buzzer, and calibrated log-distance estimate (~XX m). Beta: Goggles 3 with firmware 01.00.1600 only.",
+  "version": "0.5.0",
+  "summary": "Analog 5.8 GHz FPV + Field Toolkit (Spectrum, Auto-Find VTX, Drone Finder, RSSI Alert, Pack Counter).",
+  "description": "Analog video without a receiver module: the goggles' own O4 radio receives it with 4-antenna MRC. Field Toolkit fork adds a 48-channel 5.8 GHz spectrum analyzer with Auto-Find VTX, automatic battery Pack Counter, fullscreen Drone Finder with smoothed RSSI, 5 s MAX, A2/A3 direction arrows, VTX power calibration presets and piezo parktronic, low-RSSI audible alert, optional 30 s RSSI sparkline in the HUD, and optional Quickbar tool shortcuts. Beta: Goggles 3 with firmware 01.00.1600 only.",
   "authors": [
     {
       "name": "MacieGx",
@@ -54,10 +54,10 @@
     "answers DJI's repeated question for the last O4 background clip from memory while analog is on, which saves CPU",
     "ignores the double tap for DJI's camera view while analog is on, and closes the view before analog starts",
     "adds an Analog FPV page to the tinkerglass console's Mods, the channel list first, and a row on its Home",
-    "takes the joystick pushed up over the analog picture for a quick bar of band, channel, frequency and signal",
-    "shows a reception HUD of antennas, signal bars, channel, flown pack counter and approximate distance over the analog picture, through core.display's overlay card",
-    "sweeps the 5.8 GHz band continuously for a real-time 48-channel spectrum histogram with cleanest-channel highlight and joystick tuning",
-    "provides a fullscreen Drone Finder overlay with smoothed RSSI, 5 s peak MAX, A2/A3 left-right direction arrows, 1 m distance calibration and piezo parktronic beeps through DJI's BuzzerManager"
+    "takes the joystick pushed up over the analog picture for a quick bar of band, channel, frequency, signal, and optional Spectrum/Finder shortcuts",
+    "shows a reception HUD of antennas, signal bars, channel, flown pack counter, approximate distance, and optional 30 s RSSI history sparkline over the analog picture, through core.display's overlay card",
+    "sweeps the 5.8 GHz band continuously for a real-time 48-channel spectrum histogram with cleanest-channel highlight, Auto-Find VTX on R/F/E/B/A, and joystick tuning",
+    "provides a fullscreen Drone Finder overlay with smoothed RSSI, 5 s peak MAX, A2/A3 left-right direction arrows, 1 m VTX power presets, low-RSSI warning beeps, and piezo parktronic through DJI's BuzzerManager"
   ],
   "assets": [
     "assets/icon.rgba",
@@ -330,7 +330,73 @@
       "step": 1,
       "unit": "dB",
       "live": true,
-      "help": "Calibrated reference signal level at 1 meter (can also be captured with Set 1m in Drone Finder)."
+      "help": "Calibrated reference signal level at 1 meter for Standard / Custom mode (also captured with Set 1m in Drone Finder)."
+    },
+    "vtx_preset": {
+      "type": "enum",
+      "label": "VTX 1m preset",
+      "default": "Standard",
+      "options": [
+        "Standard",
+        "25 mW",
+        "100 mW+",
+        "Custom"
+      ],
+      "live": true,
+      "help": "1 m calibration slot used by Distance estimate and Drone Finder (Standard uses RSSI at 1 m; 25 mW and 100 mW+ use dedicated slots)."
+    },
+    "rssi_1m_25mw": {
+      "type": "int",
+      "label": "1m ref (25 mW)",
+      "default": -40,
+      "min": -75,
+      "max": -10,
+      "step": 1,
+      "unit": "dB",
+      "live": true,
+      "help": "Calibrated 1 m signal reference for the 25 mW VTX preset."
+    },
+    "rssi_1m_100mw": {
+      "type": "int",
+      "label": "1m ref (100 mW+)",
+      "default": -28,
+      "min": -75,
+      "max": -10,
+      "step": 1,
+      "unit": "dB",
+      "live": true,
+      "help": "Calibrated 1 m signal reference for the 100 mW+ VTX preset."
+    },
+    "rssi_alert": {
+      "type": "enum",
+      "label": "RSSI low alert",
+      "default": "Off",
+      "options": [
+        "Off",
+        "-75 dB",
+        "-78 dB",
+        "-80 dB",
+        "-82 dB",
+        "-85 dB",
+        "-88 dB",
+        "-90 dB"
+      ],
+      "live": true,
+      "help": "Emit a short piezo warning beep (with 4 s cooldown) when smoothed RSSI stays below this threshold during live analog reception."
+    },
+    "hud_rssi_hist": {
+      "type": "bool",
+      "label": "HUD RSSI history (30s)",
+      "default": false,
+      "live": true,
+      "help": "Show a compact 30-second RSSI sparkline graph in the Reception HUD."
+    },
+    "quickbar_tools": {
+      "type": "bool",
+      "label": "Quickbar tools",
+      "default": false,
+      "live": true,
+      "help": "Add Spectrum and Drone Finder shortcut tiles to the analog quick bar."
     }
   },
   "menu": [

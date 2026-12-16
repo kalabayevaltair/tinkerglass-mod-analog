@@ -23,9 +23,12 @@
 #include "tgc.h"
 #include "field_spectrum.h"
 
-#define POLL_MS    100
-#define DB_TOP     (-25)
-#define DB_BOT     (-100)
+#define POLL_MS           100
+#define DB_TOP            (-25)
+#define DB_BOT            (-100)
+#define SPEC_SEL_AUTOFIND (-1)
+#define AUTOFIND_MIN_DBM  (-85)
+#define AUTOFIND_MIN_SNR  8
 
 /* Palette (0xAARRGGBB) */
 #define C_BG       0xf2090d12u
@@ -211,6 +214,8 @@ static void draw(tg_ui *ui, const analog_spec_t *st, int sel, int armed, const c
     for (size_t i = 0; i < (size_t)TG_UI_W * TG_UI_H; i++) px[i] = C_BG;
 
     const int best = spec_cleanest(st);
+    const int strongest = spec_strongest_vtx(st, AUTOFIND_MIN_DBM, AUTOFIND_MIN_SNR);
+    const int on_autofind = (sel == SPEC_SEL_AUTOFIND);
 
     /* Header panel */
     tg_ui_rect(ui, 36, 24, TG_UI_W - 72, 112, 18, C_PANEL);
@@ -221,16 +226,32 @@ static void draw(tg_ui *ui, const analog_spec_t *st, int sel, int armed, const c
     /* Cleanest channel badge */
     char best_s[64];
     if (best >= 0) {
-        snprintf(best_s, sizeof best_s, "CLEANEST: %c%d  %d MHz  (%d dB)",
+        snprintf(best_s, sizeof best_s, "CLEAN: %c%d %d MHz (%d dB)",
                  SPEC_BAND_LETTER[best / SPEC_NCH], (best % SPEC_NCH) + 1, spec_freq_of(best), st->dbm[best]);
     } else {
-        snprintf(best_s, sizeof best_s, "CLEANEST: SCANNING...");
+        snprintf(best_s, sizeof best_s, "CLEAN: SCANNING...");
     }
-    const int bw = tg_ui_text_width(ui, TG_FONT_STRONG, best_s) + 36;
-    const int bx = 920;
+    const int bw = tg_ui_text_width(ui, TG_FONT_STRONG, best_s) + 32;
+    const int bx = 660;
     tg_ui_rect(ui, bx, 48, bw, 56, 14, best >= 0 ? 0x2634f5a4u : 0x20ffffffu);
     tg_ui_outline(ui, bx, 48, bw, 56, 14, 2, best >= 0 ? C_BEST : C_BORDER);
-    tg_ui_text(ui, TG_FONT_STRONG, bx + 18, 62, best_s, best >= 0 ? C_BEST : C_MUTED);
+    tg_ui_text(ui, TG_FONT_STRONG, bx + 16, 62, best_s, best >= 0 ? C_BEST : C_MUTED);
+
+    /* Focusable Auto-Find VTX action button (R/F/E/B/A only) */
+    char af_s[64];
+    if (strongest >= 0) {
+        snprintf(af_s, sizeof af_s, "AUTO-FIND VTX: %c%d (%d dB)",
+                 SPEC_BAND_LETTER[strongest / SPEC_NCH], (strongest % SPEC_NCH) + 1, st->dbm[strongest]);
+    } else {
+        snprintf(af_s, sizeof af_s, "AUTO-FIND VTX (R-A)");
+    }
+    const int af_w = tg_ui_text_width(ui, TG_FONT_STRONG, af_s) + 32;
+    const int af_x = bx + bw + 20;
+    const uint32_t af_bg = on_autofind ? 0x48ffb020u : strongest >= 0 ? 0x26ffb020u : 0x1cffffffu;
+    const uint32_t af_bd = on_autofind ? C_SEL : strongest >= 0 ? C_BUSY : C_BORDER;
+    tg_ui_rect(ui, af_x, 48, af_w, 56, 14, af_bg);
+    tg_ui_outline(ui, af_x, 48, af_w, 56, 14, on_autofind ? 3 : 2, af_bd);
+    tg_ui_text(ui, TG_FONT_STRONG, af_x + 16, 62, af_s, on_autofind ? C_TEXT : strongest >= 0 ? C_BUSY : C_MUTED);
 
     /* Sweep status badge */
     char sw_s[40];
@@ -242,20 +263,35 @@ static void draw(tg_ui *ui, const analog_spec_t *st, int sel, int armed, const c
 
     /* Selected channel details strip */
     tg_ui_rect(ui, 36, 150, TG_UI_W - 72, 62, 14, C_PANEL);
-    const int sb = sel / SPEC_NCH, sc = sel % SPEC_NCH, sf = spec_freq_of(sel);
     char sel_s[160];
-    if (!spec_tunable_idx(sel)) {
-        snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  N/A (Hardware range 5470-5969 MHz)",
-                 SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf);
-    } else if (st->valid[sel]) {
-        snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  NOW %d dB  ·  PEAK %d dB%s",
-                 SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf, st->dbm[sel], st->peak[sel],
-                 sel == best ? "  [CLEANEST]" : "");
+    uint32_t sel_col = C_TEXT;
+    if (on_autofind) {
+        if (strongest >= 0) {
+            const int vb = strongest / SPEC_NCH, vc = strongest % SPEC_NCH;
+            snprintf(sel_s, sizeof sel_s, "AUTO-FIND VTX: Press OK to tune strongest active signal %c%d (%s · %d MHz · %d dB)",
+                     SPEC_BAND_LETTER[vb], vc + 1, SPEC_BAND_NAME[vb], spec_freq_of(strongest), st->dbm[strongest]);
+            sel_col = C_BUSY;
+        } else {
+            snprintf(sel_s, sizeof sel_s, "AUTO-FIND VTX: Searching R/F/E/B/A (excl. L1-L4) for strongest active VTX...");
+            sel_col = C_MUTED;
+        }
     } else {
-        snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  WAITING FOR SWEEP",
-                 SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf);
+        const int sb = sel / SPEC_NCH, sc = sel % SPEC_NCH, sf = spec_freq_of(sel);
+        if (!spec_tunable_idx(sel)) {
+            snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  N/A (Hardware range 5470-5969 MHz)",
+                     SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf);
+            sel_col = C_MUTED;
+        } else if (st->valid[sel]) {
+            snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  NOW %d dB  ·  PEAK %d dB%s%s",
+                     SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf, st->dbm[sel], st->peak[sel],
+                     sel == best ? "  [CLEANEST]" : "", sel == strongest ? "  [STRONGEST VTX]" : "");
+            sel_col = sel == best ? C_BEST : C_TEXT;
+        } else {
+            snprintf(sel_s, sizeof sel_s, "SELECTED: %c%d (%s)  ·  %d MHz  ·  WAITING FOR SWEEP",
+                     SPEC_BAND_LETTER[sb], sc + 1, SPEC_BAND_NAME[sb], sf);
+        }
     }
-    tg_ui_text(ui, TG_FONT_BODY, 64, 166, sel_s, !spec_tunable_idx(sel) ? C_MUTED : sel == best ? C_BEST : C_TEXT);
+    tg_ui_text(ui, TG_FONT_BODY, 64, 166, sel_s, sel_col);
     if (note && *note) {
         const int nw = tg_ui_text_width(ui, TG_FONT_STRONG, note);
         tg_ui_text(ui, TG_FONT_STRONG, TG_UI_W - 64 - nw, 166, note, C_BUSY);
@@ -290,7 +326,7 @@ static void draw(tg_ui *ui, const analog_spec_t *st, int sel, int armed, const c
             tg_ui_rect(ui, div_x, py0 + 8, 1, (py1 - py0) - 16, 0, C_BORDER);
         }
         /* Band footer pill */
-        const int is_sel_band = (sel / SPEC_NCH) == b;
+        const int is_sel_band = !on_autofind && (sel / SPEC_NCH) == b;
         tg_ui_rect(ui, gx, 916, group_w, 44, 10, is_sel_band ? 0x3058a6ffu : 0xff161d28u);
         if (is_sel_band) tg_ui_outline(ui, gx, 916, group_w, 44, 10, 2, C_CURSOR);
         char blbl[24];
@@ -340,7 +376,7 @@ static void draw(tg_ui *ui, const analog_spec_t *st, int sel, int armed, const c
 
     /* Footer key hints + color legend */
     tg_ui_rect(ui, 36, 986, TG_UI_W - 72, 64, 14, C_PANEL);
-    tg_ui_text(ui, TG_FONT_SMALL, 64, 1006, "LEFT/RIGHT Channel   ·   UP/DOWN Band   ·   OK Tune selected   ·   BACK Exit", C_TEXT);
+    tg_ui_text(ui, TG_FONT_SMALL, 64, 1006, "LEFT/RIGHT Ch   ·   UP/DOWN Band / Auto-Find   ·   OK Tune   ·   BACK Exit", C_TEXT);
     tg_ui_rect(ui, 1290, 1012, 14, 14, 4, C_BEST);
     tg_ui_text(ui, TG_FONT_SMALL, 1312, 1006, "Cleanest", C_MUTED);
     tg_ui_rect(ui, 1430, 1012, 14, 14, 4, C_QUIET);
@@ -371,6 +407,7 @@ int main(void)
     load_prev_conf(&prev);
     int sel = prev.band_idx * SPEC_NCH + prev.channel;
     if (sel < 0 || sel >= SPEC_TOTAL || !spec_tunable_idx(sel)) sel = 0;
+    int last_ch = sel;
 
     analog_spec_t st;
     memset(&st, 0, sizeof st);
@@ -400,12 +437,48 @@ int main(void)
             dirty = 1;
         }
         switch (k) {
-        case TG_UI_LEFT:  sel = (sel + SPEC_TOTAL - 1) % SPEC_TOTAL; break;
-        case TG_UI_RIGHT: sel = (sel + 1) % SPEC_TOTAL; break;
-        case TG_UI_UP:    sel = ((sel / SPEC_NCH + SPEC_NBANDS - 1) % SPEC_NBANDS) * SPEC_NCH + (sel % SPEC_NCH); break;
-        case TG_UI_DOWN:  sel = ((sel / SPEC_NCH + 1) % SPEC_NBANDS) * SPEC_NCH + (sel % SPEC_NCH); break;
+        case TG_UI_LEFT:
+            sel = ((sel == SPEC_SEL_AUTOFIND ? last_ch : sel) + SPEC_TOTAL - 1) % SPEC_TOTAL;
+            last_ch = sel;
+            break;
+        case TG_UI_RIGHT:
+            sel = ((sel == SPEC_SEL_AUTOFIND ? last_ch : sel) + 1) % SPEC_TOTAL;
+            last_ch = sel;
+            break;
+        case TG_UI_UP:
+            if (sel == SPEC_SEL_AUTOFIND) {
+                sel = (SPEC_NBANDS - 1) * SPEC_NCH + (last_ch % SPEC_NCH);
+                last_ch = sel;
+            } else if (sel / SPEC_NCH == 0) {
+                last_ch = sel;
+                sel = SPEC_SEL_AUTOFIND;
+            } else {
+                sel -= SPEC_NCH;
+                last_ch = sel;
+            }
+            break;
+        case TG_UI_DOWN:
+            if (sel == SPEC_SEL_AUTOFIND) {
+                sel = last_ch % SPEC_NCH;
+                last_ch = sel;
+            } else if (sel / SPEC_NCH == SPEC_NBANDS - 1) {
+                last_ch = sel;
+                sel = SPEC_SEL_AUTOFIND;
+            } else {
+                sel += SPEC_NCH;
+                last_ch = sel;
+            }
+            break;
         case TG_UI_OK: {
-            int r = tune_idx(sel);
+            int target = sel;
+            if (sel == SPEC_SEL_AUTOFIND) {
+                target = spec_strongest_vtx(&st, AUTOFIND_MIN_DBM, AUTOFIND_MIN_SNR);
+                if (target < 0) {
+                    note = "No active VTX found on R/F/E/B/A";
+                    break;
+                }
+            }
+            int r = tune_idx(target);
             if (r == 0) { tuned = 1; goto done; }
             note = r == -2 ? "O4 armed: cannot tune" : r == -3 ? "Out of hardware range (5470-5969 MHz)" : "Tune failed";
             break;

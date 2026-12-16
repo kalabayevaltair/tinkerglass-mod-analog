@@ -24,12 +24,23 @@ static const char *const HUD_SIDE[] = { "Off", "Left", "Right", "Center", NULL }
 static const char *const HUD_VPOS[] = { "Bottom", "Middle", "Top", NULL };
 static const char *const HUD_SIZE[] = { "Small", "Medium", "Large", "Extra large", NULL };
 static const char *const DIST_ENV[] = { "Open", "Obstacles", NULL };
+static const char *const VTX_PRESET[] = { "Standard", "25 mW", "100 mW+", "Custom", NULL };
 
 static int clamp_int(const char *v, int lo, int hi, int dflt) {
     char *end = NULL;
     long x = strtol(v, &end, 10);
     if (!v || !*v || (end && *end)) return dflt;
     return x < lo ? lo : x > hi ? hi : (int)x;
+}
+
+/* Parse rssi_alert enum ("Off" or "-82 dB" / "-82 dBm" / "-82"); returns 0 (Off) or -90..-75. */
+static int alert_choice(const char *v, int dflt) {
+    if (!v || !*v) return dflt;
+    if (!strncmp(v, "Off", 3) || !strcmp(v, "0")) return 0;
+    char *end = NULL;
+    long x = strtol(v, &end, 10);
+    if (end == v || x > -75 || x < -90) return dflt;
+    return (int)x;
 }
 
 void settings_read(const char *path, analog_settings_t *s) {
@@ -52,6 +63,12 @@ void settings_read(const char *path, analog_settings_t *s) {
     s->show_distance = 1;
     s->dist_env = 0;                    /* Open (n=2.0) */
     s->rssi_1m = -35;
+    s->vtx_preset = 0;                  /* Standard */
+    s->rssi_1m_25mw = -40;
+    s->rssi_1m_100mw = -28;
+    s->rssi_alert_db = 0;               /* Off by default */
+    s->hud_rssi_hist = 0;               /* Off by default */
+    s->quickbar_tools = 0;              /* Off by default */
     FILE *f = fopen(path, "r");
     if (!f) return;
     char line[128];
@@ -80,6 +97,12 @@ void settings_read(const char *path, analog_settings_t *s) {
         if (!strcmp(line, "show_distance")) s->show_distance = on(v, 1);
         if (!strcmp(line, "dist_env")) s->dist_env = choice(v, DIST_ENV, 0);
         if (!strcmp(line, "rssi_1m")) s->rssi_1m = clamp_int(v, -75, -10, -35);
+        if (!strcmp(line, "vtx_preset")) s->vtx_preset = choice(v, VTX_PRESET, 0);
+        if (!strcmp(line, "rssi_1m_25mw")) s->rssi_1m_25mw = clamp_int(v, -75, -10, -40);
+        if (!strcmp(line, "rssi_1m_100mw")) s->rssi_1m_100mw = clamp_int(v, -75, -10, -28);
+        if (!strcmp(line, "rssi_alert")) s->rssi_alert_db = alert_choice(v, 0);
+        if (!strcmp(line, "hud_rssi_hist")) s->hud_rssi_hist = on(v, 0);
+        if (!strcmp(line, "quickbar_tools")) s->quickbar_tools = on(v, 0);
     }
     fclose(f);
 }

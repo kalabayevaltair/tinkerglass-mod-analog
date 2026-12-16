@@ -83,7 +83,28 @@ test("spectrum DOWN jumps to next band (R1 -> F1) and tunes F1 on OK", () => {
 
 test("spectrum refuses to tune untunable Lowband L1 (5333 MHz) and restores previous channel on BACK", () => {
   const root = makeRoot();
-  // R1 -> UP wraps to L1 (band 5, ch 0 = 5333 MHz untunable), OK refused, BACK restores R1
+  // R1 -> UP focuses AUTO-FIND VTX -> second UP wraps to L1 (band 5, ch 0 = 5333 MHz untunable), OK refused, BACK restores R1
+  const { cmd } = runSpectrum(root, "UP,UP,OK,BACK");
+  assert.equal(cmd, "spectrum\nset-mode analog band R ch 1 freq 5658\n");
+});
+
+test("spectrum Auto-Find VTX (UP + OK) jumps to strongest active signal on R/F/E/B/A", () => {
+  const root = makeRoot();
+  // Seeded scan has F1 at -54 dB (strongest) vs R2 at -91 dB (floor)
+  const { cmd, conf } = runSpectrum(root, "UP,OK");
+  assert.equal(cmd, "spectrum\nset-mode analog band F ch 1 freq 5740\n");
+  assert.match(conf, /band=F/);
+  assert.match(conf, /channel=0/);
+  assert.match(conf, /freq_mhz=5740/);
+});
+
+test("spectrum Auto-Find VTX ignores Lowband and quiet noise, restoring previous channel on BACK", () => {
+  const root = makeRoot();
+  writeFileSync(join(root, DATA, "scan-results.txt"),
+    "# band ch freq nf rms est_dbm hit\n" +
+    "R 1 5658 0x10 2.00 -91 0\n" +
+    "R 2 5695 0x11 2.00 -92 0\n" +
+    "L 5 5493 0x12 90.00 -38 1\n");
   const { cmd } = runSpectrum(root, "UP,OK,BACK");
   assert.equal(cmd, "spectrum\nset-mode analog band R ch 1 freq 5658\n");
 });
