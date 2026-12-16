@@ -91,6 +91,17 @@
           "ui"
         ]
       },
+      "finder": {
+        "src": [
+          "finder.c"
+        ],
+        "libs": [
+          "m"
+        ],
+        "use": [
+          "ui"
+        ]
+      },
       "analog_view": {
         "src": [
           "view/*.c"
@@ -332,6 +343,24 @@
       "run": "spectrum",
       "page_label": "5.8 GHz Spectrum",
       "priority": 210
+    },
+    {
+      "label": "Drone Finder",
+      "subtitle": "Smoothed RSSI, direction arrow, distance & parktronic",
+      "run": "finder",
+      "page_label": "Drone Finder",
+      "priority": 220
+    },
+    {
+      "label": "Reset pack counter",
+      "subtitle": "Reset flown battery count to 0",
+      "run": "finder",
+      "args": [
+        "--reset-packs"
+      ],
+      "page_label": "Reset pack counter",
+      "kind": "action",
+      "priority": 230
     }
   ],
   "home": {
