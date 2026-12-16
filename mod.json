@@ -83,6 +83,14 @@
           "ui"
         ]
       },
+      "spectrum": {
+        "src": [
+          "spectrum.c"
+        ],
+        "use": [
+          "ui"
+        ]
+      },
       "analog_view": {
         "src": [
           "view/*.c"
@@ -317,6 +325,13 @@
       "subtitle": "Band and channel at the foot of the picture",
       "run": "quickbar",
       "kind": "hidden"
+    },
+    {
+      "label": "5.8 GHz Spectrum",
+      "subtitle": "Real-time 48-channel histogram (R F E B A L)",
+      "run": "spectrum",
+      "page_label": "5.8 GHz Spectrum",
+      "priority": 210
     }
   ],
   "home": {

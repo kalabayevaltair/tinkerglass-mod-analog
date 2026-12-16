@@ -4,8 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include "fm_cvbs_demod.h"
 #include "radio.h"
+#include "../field_spectrum.h"
 
 /* As in channels.c */
 const char SCAN_LETTER[SCAN_BANDS + 1] = "ABEFRLDUOHX";
@@ -149,4 +151,91 @@ int scan(const char *path, int common, const volatile int *stop) {
         }
     const int ok = !ferror(f);
     return fclose(f) == 0 && ok && rename(tmp, path) == 0 ? 0 : -1;
+}
+
+static int64_t scan_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+/* Continuous real-time sweep across all 48 channels of R, F, E, B, A, L (44 tunable in 5470-5969 MHz). */
+int scan_spectrum(const char *path, const volatile int *stop) {
+    if (radio_open() < 0) return -1;
+    analog_spec_writer_t wr;
+    if (analog_spec_writer_open(&wr, path) < 0) {
+        radio_close();
+        return -1;
+    }
+    analog_spec_t st;
+    memset(&st, 0, sizeof st);
+    st.magic = SPEC_MAGIC;
+    st.version = SPEC_VERSION;
+    st.cursor = -1;
+    for (int i = 0; i < SPEC_TOTAL; i++) {
+        st.dbm[i] = SPEC_DBM_NONE;
+        st.peak[i] = SPEC_DBM_NONE;
+    }
+
+    /* Deduplicate frequencies within +-2 MHz across the 48 channels for faster live sweeps */
+    int uniq_mhz[SPEC_TOTAL], uniq_first[SPEC_TOTAL], nuniq = 0;
+    for (int i = 0; i < SPEC_TOTAL; i++) {
+        if (!spec_tunable_idx(i)) continue;
+        int mhz = spec_freq_of(i);
+        int found = 0;
+        for (int u = 0; u < nuniq; u++) {
+            if (abs(uniq_mhz[u] - mhz) <= 2) { found = 1; break; }
+        }
+        if (!found) {
+            uniq_mhz[nuniq] = mhz;
+            uniq_first[nuniq] = i;
+            nuniq++;
+        }
+    }
+
+    int rc = 0;
+    while (!*stop) {
+        int measured = 0;
+        for (int u = 0; u < nuniq && !*stop; u++) {
+            if (st.sweeps == 0 && u >= 2 && !measured) {
+                fprintf(stderr, "spectrum: the radio measured nothing\n");
+                rc = -2;
+                goto out;
+            }
+            const int mhz = uniq_mhz[u];
+            int gain = SCAN_GAIN;
+            double lv = level(mhz, SCAN_GAIN);
+            if (lv > 1200.0) {
+                gain = GAIN_STRONG;
+                lv = level(mhz, GAIN_STRONG);
+            }
+            if (lv < 0.0) continue;
+            measured++;
+            if (lv < 1.0) lv = 1.0;
+            const double norm = lv * pow(10.0, (SCAN_GAIN - gain) / 20.0);
+            int dbm = (int)lrint(20.0 * log10(norm / 2047.0)) - SCAN_GAIN - 30;
+            if (dbm < -115) dbm = -115;
+            if (dbm > 0) dbm = 0;
+            for (int i = 0; i < SPEC_TOTAL; i++) {
+                if (!spec_tunable_idx(i)) continue;
+                if (abs(spec_freq_of(i) - mhz) <= 2) {
+                    st.dbm[i] = dbm;
+                    if (!st.valid[i] || dbm > st.peak[i]) st.peak[i] = dbm;
+                    st.valid[i] = 1;
+                }
+            }
+            st.cursor = uniq_first[u];
+            st.ts_ms = scan_mono_ms();
+            analog_spec_write(&wr, &st);
+        }
+        if (!*stop && measured) {
+            st.sweeps++;
+            st.ts_ms = scan_mono_ms();
+            analog_spec_write(&wr, &st);
+        }
+    }
+out:
+    analog_spec_writer_close(&wr);
+    radio_close();
+    return rc;
 }

@@ -22,6 +22,7 @@
 #include "scan.h"
 #include "settings.h"
 #include "tg_contract.h"
+#include "../field_spectrum.h"
 
 #ifndef SERVICE_MS                      /* the host test runs on a faster clock */
 #define SERVICE_MS(x) (x)
@@ -38,10 +39,10 @@
 #define STEADY_MS   SERVICE_MS(30000)   /* ran this long: earlier failures don't count */
 #define MAX_FAILS   4
 
-typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN } what_t;
+typedef enum { W_NOTHING, W_DIGITAL, W_VIEW, W_SCAN, W_SPECTRUM } what_t;
 typedef struct { what_t what; int mhz, common; char name[8]; } want_t;
 
-static struct { char cmd[300], status[300], scan[300], conf[300], radio[300], flying[300], lock[300], list[300]; } F;
+static struct { char cmd[300], status[300], scan[300], spec[300], conf[300], radio[300], flying[300], lock[300], list[300]; } F;
 
 static int64_t mono_ms(void) {
     struct timespec t;
@@ -83,6 +84,7 @@ static want_t parse(const char *line) {
     int ch, mhz;
     if (!strncmp(line, "set-mode digital", 16)) w.what = W_DIGITAL;
     else if (!strncmp(line, "search ", 7)) { w.what = W_SCAN; w.common = !strncmp(line + 7, "common", 6); }
+    else if (!strncmp(line, "spectrum", 8)) { w.what = W_SPECTRUM; }
     else if (sscanf(line, "set-mode analog band %c ch %d freq %d", &band, &ch, &mhz) == 3 && mhz >= 5470 && mhz <= 5969 && ch >= 1 && ch <= 8) {
         w.what = W_VIEW;
         w.mhz = mhz;
@@ -126,11 +128,13 @@ static pid_t spawn(const char *self, const want_t *w) {
     snprintf(mhz, sizeof mhz, "%d", w->mhz);
     const char *view[] = { self, "-f", mhz, "-s", F.status, "-n", w->name, NULL };
     const char *scan[] = { self, "scan", F.scan, w->common ? "common" : "all", NULL };
+    const char *spec[] = { self, "spectrum", F.spec, NULL };
     const pid_t us = getpid(), p = fork();
     if (p == 0) {
         prctl(PR_SET_PDEATHSIG, SIGTERM);       /* a killed service takes the picture with it */
         if (getppid() != us) _exit(127);        /* it was killed before that */
-        execv(self, (char *const *)(w->what == W_VIEW ? view : scan));
+        const char *const *argv_use = w->what == W_VIEW ? view : w->what == W_SPECTRUM ? spec : scan;
+        execv(self, (char *const *)argv_use);
         _exit(127);
     }
     return p;
@@ -194,6 +198,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
     struct { char *p; const char *n; } names[] = { { F.cmd, "analog.cmd" }, { F.status, "analog.status" },
         { F.scan, "scan-results.txt" }, { F.conf, "analog.conf" }, { F.radio, SERVICE_RADIO }, { F.flying, FILES_FLYING }, { F.lock, SERVICE_LOCK }, { F.list, SERVICE_LIST } };
     for (unsigned i = 0; i < sizeof names / sizeof *names; i++) snprintf(names[i].p, sizeof F.cmd, "%s/%s", dir, names[i].n);
+    analog_spec_path(F.spec, sizeof F.spec);
 
     const int lock = open(F.lock, O_RDWR | O_CREAT | O_CLOEXEC, 0644);
     int held = -1;                      /* who only looks whether a service runs holds it for a moment too */
@@ -208,7 +213,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
 
     while (!*stop) {
         log_cap(STDERR_FILENO, TG_LIMIT_LOG_BYTES);
-        if (take(&want)) { fails = 0; say("asked for %s", want.what == W_VIEW ? want.name : want.what == W_SCAN ? "a search" : "digital"); now.what = W_NOTHING; }
+        if (take(&want)) { fails = 0; say("asked for %s", want.what == W_VIEW ? want.name : want.what == W_SCAN ? "a search" : want.what == W_SPECTRUM ? "spectrum" : "digital"); now.what = W_NOTHING; }
         if (want.what == W_DIGITAL || want.what == W_NOTHING) break;
 
         if (want.what == W_VIEW && list_open()) {
@@ -244,6 +249,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
                 spent = 0;
             }
             if (want.what == W_SCAN) state("searching");
+            else if (want.what == W_SPECTRUM) state("spectrum");
             if ((child = spawn(self, &want)) < 0) { child = 0; rc = 1; break; }
             spent |= wide;
             now = want;
@@ -263,7 +269,7 @@ int service(const char *dir, const char *self, const char *hook, volatile int *s
             } else {
                 if (mono_ms() - since > STEADY_MS) fails = 0;
                 fails++;
-                if (now.what == W_SCAN && WIFEXITED(st) && WEXITSTATUS(st) == SCAN_DEAF) spent = 1;
+                if ((now.what == W_SCAN || now.what == W_SPECTRUM) && WIFEXITED(st) && WEXITSTATUS(st) == SCAN_DEAF) spent = 1;
                 if (WIFSIGNALED(st)) say("the %s died of signal %d (%d)", now.what == W_VIEW ? "picture" : "search", WTERMSIG(st), fails);
                 else say("the %s ended with %d (%d)", now.what == W_VIEW ? "picture" : "search", WEXITSTATUS(st), fails);
                 if (fails >= MAX_FAILS) { rc = 1; break; }

@@ -821,6 +821,10 @@ int main(int argc, char **argv) {
         const int r = scan(argv[2], argc > 3 && !strcmp(argv[3], "common"), &g_exit);
         return r == -2 ? SCAN_DEAF : r < 0;
     }
+    if (argc >= 3 && !strcmp(argv[1], "spectrum")) {
+        const int r = scan_spectrum(argv[2], &g_exit);
+        return r == -2 ? SCAN_DEAF : r < 0;
+    }
     for (int c; (c = getopt(argc, argv, "f:t:r:F:g:a:s:n:w")) != -1;) {
         if (c == 'f') mhz = atoi(optarg);
         else if (c == 't') secs = atoi(optarg);

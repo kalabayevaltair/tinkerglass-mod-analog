@@ -13,4 +13,7 @@ extern const unsigned short SCAN_MHZ[SCAN_BANDS][8];
  * 0, -1 (no radio, or *stop became nonzero), or -2: the radio sent nothing (`scan` exits with SCAN_DEAF). */
 #define SCAN_DEAF 4
 int scan(const char *path, int common, const volatile int *stop);
+/* Continuous real-time 48-channel (R, F, E, B, A, L) spectrum sweep into seqlocked mmap `path`.
+ * Loops until *stop becomes nonzero. Returns 0 on clean stop, -1 on error, -2 on SCAN_DEAF. */
+int scan_spectrum(const char *path, const volatile int *stop);
 #endif
